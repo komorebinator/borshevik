@@ -585,7 +585,29 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
         fail crash-watchdog-restart "no surfaceflinger running to crash"
         return
     fi
+    # What happens in the first seconds is what tells a watchdog that did not
+    # fire from a call that went nowhere, and it is gone from Android's log by
+    # the time the checks below end: zygote's state, whether the host's
+    # hardware service is still registered, and the host's own log, every half
+    # second for fifteen, kept whatever the outcome.
+    local trace="$logs/crash-watchdog-trace.txt" log_start
+    log_start="$(wc -l < /var/lib/waydroid/waydroid.log)"
+    echo "$(date +%T.%N) SIGABRT to surfaceflinger $sf, init $init_before" >"$trace"
     in_android /system/bin/kill -ABRT "$sf" 2>/dev/null
+    for _ in $(seq 30); do
+        printf '%s zygote=%s init=%s %s\n' "$(date +%T.%N)" \
+            "$(in_android /system/bin/getprop init.svc.zygote 2>/dev/null | tr -d '\r')" \
+            "$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -pH 2>/dev/null)" \
+            "$(in_android /system/bin/service check waydroidhardware 2>/dev/null | tr -d '\r')" >>"$trace"
+        sleep 0.5
+    done
+    { echo "--- Android's borshevik lines"
+      in_android /system/bin/logcat -d -b main -s borshevik:*
+      echo "--- crash-restarts"
+      cat "$record" 2>/dev/null
+      echo "--- the host's waydroid.log since the crash"
+      tail -n +$((log_start + 1)) /var/lib/waydroid/waydroid.log | grep -v 'lxc-info'
+    } >>"$trace" 2>&1
     for _ in $(seq 60); do
         init_after="$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -pH 2>/dev/null)"
         [[ -n "$init_after" && "$init_after" != "$init_before" ]] && break
@@ -606,7 +628,7 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
         { in_android /system/bin/getprop | grep -E 'init\.svc\.(zygote|surfaceflinger|borshevik_crash_watchdog|vendor\.hwcomposer)'
           in_android /system/bin/logcat -d -b all | grep -iE 'borshevik|zygote|surfaceflinger.*(restart|died|exit)|init *:.*(zygote|borshevik)' | tail -80
         } >"$logs/crash-watchdog.txt" 2>&1
-        fail crash-watchdog-restart "$problems(see crash-watchdog.txt)"
+        fail crash-watchdog-restart "$problems(see crash-watchdog.txt and crash-watchdog-trace.txt)"
     fi
 }
 
