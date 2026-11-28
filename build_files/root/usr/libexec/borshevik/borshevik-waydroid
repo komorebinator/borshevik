@@ -75,6 +75,9 @@ ACCOUNTS_TOOL=/usr/libexec/borshevik/borshevik-waydroid-accounts
 # the Image Manager.
 BUSY=/run/borshevik/waydroid-busy
 OVERLAY_SYSTEM="${WAYDROID_DIR}/overlay/system"
+# Waydroid's LXC configuration of the container, which it rebuilds on every
+# init and upgrade; config.json's lxc lines go into it after each.
+LXC_CONFIG="${WAYDROID_DIR}/lxc/waydroid/config"
 
 step() { echo "==> $*"; }
 
@@ -427,6 +430,83 @@ EOF
     chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik-crash-watchdog.rc" "${OVERLAY_SYSTEM}/etc/borshevik-crash-watchdog.sh"
 }
 
+# Kills what an app left behind once it died. Android hears of an app's death
+# only from its binder, which tells it once the last descriptor is closed, so
+# a child the app forked keeps the dead app "running" and every new launch of
+# it hangs (#105). Zygote logs `Process <pid> exited …` for every app process
+# it reaps; when that process's cgroup, uid_<uid>/pid_<pid>, is an app's and
+# still holds processes, they are such children, and its cgroup.kill ends
+# them. Asleep on the log between deaths. Needs write_lxc_config's writable
+# cgroups, without which apps have none and nothing is found.
+write_orphan_reaper() {
+    mkdir -p "${OVERLAY_SYSTEM}/etc/init"
+    cat > "${OVERLAY_SYSTEM}/etc/init/borshevik-orphan-reaper.rc" <<'EOF'
+# Not oneshot: should logcat end, init starts the reaper again.
+service borshevik_orphan_reaper /system/bin/sh /system/etc/borshevik-orphan-reaper.sh
+    user root
+    group root
+    disabled
+
+on property:sys.boot_completed=1
+    start borshevik_orphan_reaper
+EOF
+    cat > "${OVERLAY_SYSTEM}/etc/borshevik-orphan-reaper.sh" <<'EOF'
+#!/system/bin/sh
+# Written by borshevik-waydroid: kills what an app left behind once it died.
+cgroups=/sys/fs/cgroup
+logcat -b main -s Zygote:I -T 1 -v brief | while read -r line; do
+    case "$line" in
+        *"Process "*" exited "*) ;;
+        *) continue ;;
+    esac
+    pid=${line#*Process }
+    pid=${pid%% *}
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    for group in "$cgroups"/uid_*/pid_"$pid"; do
+        [ -f "$group/cgroup.kill" ] || continue
+        uid=${group#"$cgroups"/uid_}
+        uid=${uid%%/*}
+        # Apps only: init's services have cgroups too, and init minds them.
+        case "$uid" in ''|*[!0-9]*) continue ;; esac
+        [ "$uid" -ge 10000 ] || continue
+        procs=$(cat "$group/cgroup.procs" 2>/dev/null)
+        [ -n "$procs" ] || continue
+        # A process of this pid still in it is alive: not the one that died.
+        echo "$procs" | grep -qx "$pid" && continue
+        count=$(echo "$procs" | wc -l)
+        echo 1 > "$group/cgroup.kill"
+        log -p w -t borshevik "app process $pid (uid $uid) died leaving $count process(es) of its own; killed them"
+    done
+done
+EOF
+    chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik-orphan-reaper.rc" "${OVERLAY_SYSTEM}/etc/borshevik-orphan-reaper.sh"
+}
+
+# config.json's lxc lines in the container's LXC configuration, each in place
+# of Waydroid's line of the same key. Waydroid builds the file afresh from
+# /usr/lib/waydroid/data/configs on every init and upgrade (-o included), so
+# this follows each of them, and takes effect at the container's next start.
+# A key Waydroid's file has no line of fails the operation: a change on
+# Waydroid's side is to be seen, not to leave its default in place unnoticed.
+write_lxc_config() {
+    python3 - "$LXC_CONFIG" "$CONFIG" <<'EOF'
+import json, re, sys
+path, config_path = sys.argv[1:3]
+wanted = json.load(open(config_path)).get("lxc", {})
+lines = open(path).read().splitlines()
+for key, value in wanted.items():
+    pattern = re.compile(r"\s*" + re.escape(key) + r"\s*=")
+    at = [i for i, line in enumerate(lines) if pattern.match(line)]
+    if not at:
+        sys.exit(f"{path} has no {key} line to set")
+    lines[at[0]] = f"{key} = {value}"
+    for i in reversed(at[1:]):
+        del lines[i]
+with open(path, "w") as f:
+    f.write("\n".join(lines) + "\n")
+EOF
+}
+
 # Game controllers' key layouts that Android loads only after finding their
 # driver in /proc/config.gz, which the container does not have, so it falls
 # back to layouts for the generic HID driver and the buttons come out wrong.
@@ -646,11 +726,13 @@ cmd_install() {
     write_theme
     write_google_watch
     write_crash_watchdog
+    write_orphan_reaper
     write_keylayouts
     write_distrusted_cas
 
     apply_settings
     waydroid upgrade -o
+    write_lxc_config
 
     step "Turning on automatic Android updates"
     systemctl enable --now "$UPDATE_TIMER"
@@ -694,9 +776,11 @@ cmd_upgrade() {
     write_theme
     write_google_watch
     write_crash_watchdog
+    write_orphan_reaper
     apply_settings
     install_entries
     waydroid upgrade
+    write_lxc_config
 
     # `waydroid upgrade` has already restarted a running Android, before what
     # follows changed its overlay; restart it again once anything did.
@@ -716,6 +800,7 @@ cmd_upgrade() {
     fi
     if [[ -n "$restart" ]]; then
         waydroid upgrade -o
+        write_lxc_config
     fi
     if [[ -n "$version_changed" ]]; then
         echo "$after" > "$STAMP"

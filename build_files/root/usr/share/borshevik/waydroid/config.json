@@ -43,5 +43,8 @@
   "software_rendering": {
     "ro.hardware.gralloc": "default",
     "ro.hardware.egl": "swiftshader"
+  },
+  "lxc": {
+    "lxc.mount.auto": "cgroup:rw sys:ro proc"
   }
 }
