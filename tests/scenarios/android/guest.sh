@@ -576,11 +576,24 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     # Last, as it restarts Android: a SurfaceFlinger crash, as in Waydroid's,
     # makes control#crash-watchdog restart the whole container rather than leave
     # Android half-restarted without display, input or network.
-    local init_before init_after sf gateway record answered="" problems=""
+    local init_before init_after sf gateway record answered="" problems="" entries_before last wait_s
+    record="$home/.local/share/waydroid/data/borshevik/crash-restarts"
+    # The watchdog answers a crash once, staying quiet for a minute after a
+    # restart, since one crash passes through stopping and restarting both. The
+    # hwcomposer's own abort at start (waydroid/waydroid#2085) can have had it
+    # restart the container just before, so the crash waits out that minute and
+    # Android's boot after it, and is checked by the one entry it adds.
+    last="$(grep '^[0-9]' "$record" 2>/dev/null | tail -1)"
+    wait_s=$(( ${last:-0} + 65 - $(date +%s) ))
+    if (( wait_s > 0 )); then
+        echo "the watchdog restarted the container $(( 65 - wait_s ))s ago; waiting ${wait_s}s before the crash"
+        sleep "$wait_s"
+        booted 180 || { fail crash-watchdog-restart "Android did not boot after the restart before the crash"; return; }
+    fi
+    entries_before="$(grep -c '^[0-9]' "$record" 2>/dev/null)"
     init_before="$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -pH)"
     sf="$(in_android /system/bin/pidof surfaceflinger 2>/dev/null | tr -d '\r')"
     gateway="$(ip -4 -o addr show waydroid0 | awk '{print $4}' | cut -d/ -f1)"
-    record="$home/.local/share/waydroid/data/borshevik/crash-restarts"
     if [[ -z "$sf" ]]; then
         fail crash-watchdog-restart "no surfaceflinger running to crash"
         return
@@ -621,7 +634,8 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
         sleep 3
     done
     [[ -n "$answered" ]] || problems+="Android's network did not come back (no answer from $gateway); "
-    [[ "$(grep -c '^[0-9]' "$record" 2>/dev/null)" == 1 ]] || problems+="crash-restarts holds '$(tr '\n' ' ' < "$record" 2>/dev/null)', not one entry; "
+    [[ "$(grep -c '^[0-9]' "$record" 2>/dev/null)" == $(( ${entries_before:-0} + 1 )) ]] ||
+        problems+="crash-restarts holds '$(tr '\n' ' ' < "$record" 2>/dev/null)', not one entry more than the ${entries_before:-0} before the crash; "
     if [[ -z "$problems" ]]; then
         ok crash-watchdog-restart
     else
