@@ -36,6 +36,13 @@ components:
           - dropping the indicator
         by: author
         date: 2026-11-27
+      - id: weather-oclock-v50
+        description: "Weather O'Clock is pinned to v50.0, with forceGnomeVersion. From v50.2 on, its indicator shows a loading spinner until the weather comes, and it can wait forever — with no location chosen, after a suspend, or when the network came up late — leaving a spinning widget next to the clock until the extension is turned off and on; upstream's reports (#46, #47) were closed without a fix, and #49 says the extension does not follow the connection. v50.0 predates the spinner. Its code needs nothing newer: v51.0's support of GNOME 51 is its metadata alone."
+        rejected:
+          - v50.2–v51.0 — the spinner stuck in daily use, on GNOME 50 and again on 51
+        by: author
+        date: 2026-11-30
+        revisit_when: "a Weather O'Clock release fixes the endless loading (upstream #49: it follows the network and retries once it comes up), tried in the VM"
       - id: off-by-default
         description: "An extension few users want ships switched off rather than not at all: it is there for those who turn it on in the Extensions app. Twitch Live is the one, since only some users follow streamers. Switching one off by default touches new accounts and fresh installs only: an account that already has it on keeps it, since the image cannot tell an extension the service enabled from one the user enabled."
         rejected:
