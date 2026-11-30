@@ -12,7 +12,7 @@ align_package_versions() { # [dnf5 option...]
     mapfile -t lagging < <(
         rpm -qa --qf '%{SOURCERPM}\t%{NAME}\t%{EPOCHNUM}\t%{ARCH}\n' |
             python3 -c '
-import subprocess, sys
+import os, subprocess, sys
 from collections import defaultdict
 
 def source(srpm):  # name, version-release of a source RPM file name
@@ -41,9 +41,19 @@ for src, pkgs in sorted(by_source.items()):
     for vr in vrs:
         if newer(vr, top):
             top = vr
+    # The arch is left out for a package installed in one arch, the build machine one or
+    # noarch: it can change between the two from one build to the next, as
+    # systemd-import-keys did in 262.2, and dnf5 then takes the one the version has. A
+    # package installed in two arches (x86_64 and i686) names each, or dnf5 would take the
+    # one already at the version and leave the other behind.
+    arches = defaultdict(set)
+    for _, name, _, arch in pkgs:
+        arches[name].add(arch)
     for vr, name, epoch, arch in sorted(pkgs):
-        if vr != top:
-            print(f"{src}\t{name}-{epoch}:{top}.{arch}\t{vr}")
+        if vr == top:
+            continue
+        one = arches[name] == {arch} and arch in ("noarch", os.uname().machine)
+        print(f"{src}\t{name}-{epoch}:{top}" + ("" if one else f".{arch}") + f"\t{vr}")
 '
     )
     if ((${#lagging[@]} == 0)); then
@@ -56,5 +66,7 @@ for src, pkgs in sorted(by_source.items()):
         echo "  ${src}: ${nevra} (was ${was})"
         nevras+=("$nevra")
     done
-    dnf5 -y --setopt=allow_vendor_change=False "$@" upgrade "${nevras[@]}"
+    # install, not upgrade: dnf5 upgrade refuses a package whose arch changed; each is
+    # installed already, so install upgrades it and brings in nothing new
+    dnf5 -y --setopt=allow_vendor_change=False "$@" install "${nevras[@]}"
 }
