@@ -190,6 +190,18 @@ EOF
         && ok "google-watch$s" || fail "google-watch$s" "borshevik-google.rc or borshevik-google.sh missing from the overlay"
     [[ -f /var/lib/waydroid/overlay/system/etc/init/borshevik-crash-watchdog.rc && -f /var/lib/waydroid/overlay/system/etc/borshevik-crash-watchdog.sh ]] \
         && ok "crash-watchdog$s" || fail "crash-watchdog$s" "borshevik-crash-watchdog.rc or borshevik-crash-watchdog.sh missing from the overlay"
+    [[ -f /var/lib/waydroid/overlay/system/etc/init/borshevik-orphan-reaper.rc && -f /var/lib/waydroid/overlay/system/etc/borshevik-orphan-reaper.sh ]] \
+        && ok "orphan-reaper$s" || fail "orphan-reaper$s" "borshevik-orphan-reaper.rc or borshevik-orphan-reaper.sh missing from the overlay"
+
+    # config.json's lxc lines in the container's LXC configuration, which
+    # Waydroid wrote afresh during install
+    problems=""
+    while IFS=$'\t' read -r key value; do
+        grep -Fqx "$key = $value" /var/lib/waydroid/lxc/waydroid/config \
+            || problems+="'$key = $value' not in the LXC config ($(grep -E "^[[:space:]]*${key//./\\.}[[:space:]]*=" /var/lib/waydroid/lxc/waydroid/config | head -1)); "
+    done < <(python3 -c 'import json, sys
+for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v}")' /usr/share/borshevik/waydroid/config.json)
+    [[ -z "$problems" ]] && ok "lxc-config$s" || fail "lxc-config$s" "$problems"
 
     # Fedora's kernel builds hid-playstation, so the DualSense's layout is
     # copied without the kernel config check Android cannot pass
@@ -515,16 +527,55 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
         fail google-watch-running "borshevik_google is '$watch', flag $([[ -e "$flag" ]] && echo present || echo absent)"
     fi
 
-    # Last, as it restarts Android: a SurfaceFlinger crash, as in Waydroid's,
-    # makes control#crash-watchdog restart the whole container rather than leave
-    # Android half-restarted without display, input or network. Waydroid
-    # freezes the container while Android sleeps, and a command attached to a
-    # frozen one never runs, so each is preceded by a thaw.
+    # Waydroid freezes the container while Android sleeps, and a command
+    # attached to a frozen one never runs, so each is preceded by a thaw.
     in_android() {
         [[ "$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH 2>/dev/null)" == FROZEN ]] \
             && lxc-unfreeze -P /var/lib/waydroid/lxc -n waydroid
         timeout 20 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -v PATH=/system/bin:/system/xbin -- "$@"
     }
+
+    # control#orphan-reaper: an app's cgroup still holding a process after
+    # Zygote said the app's process exited has that process killed. Android's
+    # apps must have cgroups at all first, which the LXC config's writable
+    # cgroup tree allows. The dead app is staged: a cgroup of an app's uid for
+    # a pid no process has, a sleep in it, and Zygote's line written for that
+    # pid. A real app dying beside a plain child would have Android clean its
+    # cgroup up itself; only a child holding the app's binder stops that.
+    local app_groups fake_pid fake_group sleeper reaped=""
+    app_groups="$(in_android /system/bin/sh -c 'ls -d /sys/fs/cgroup/uid_1[0-9][0-9][0-9][0-9]/pid_* 2>/dev/null | wc -l' | tr -d '\r')"
+    if [[ "${app_groups:-0}" -gt 0 ]]; then
+        ok "app-cgroups ($app_groups)"
+    else
+        fail app-cgroups "Android's apps have no cgroups of their own (is the cgroup tree writable?)"
+    fi
+    fake_pid=4000000
+    while in_android /system/bin/sh -c "[ -e /proc/$fake_pid ]"; do fake_pid=$((fake_pid + 1)); done
+    fake_group="/sys/fs/cgroup/uid_10999/pid_$fake_pid"
+    sleeper="$(in_android /system/bin/sh -c "mkdir -p $fake_group && { sleep 600 </dev/null >/dev/null 2>&1 & echo \$! > $fake_group/cgroup.procs; echo \$!; }" | tr -d '\r')"
+    if [[ ! "$sleeper" =~ ^[0-9]+$ ]] || ! in_android /system/bin/grep -qx "$sleeper" "$fake_group/cgroup.procs"; then
+        fail orphan-reaper-kills "could not put a process into $fake_group ('$sleeper')"
+    else
+        in_android /system/bin/log -p i -t Zygote "Process $fake_pid exited due to signal 9 (Killed)"
+        for _ in $(seq 10); do
+            in_android /system/bin/sh -c "[ -e /proc/$sleeper ]" || { reaped=1; break; }
+            sleep 1
+        done
+        if [[ -n "$reaped" ]]; then
+            ok orphan-reaper-kills
+        else
+            { in_android /system/bin/getprop init.svc.borshevik_orphan_reaper
+              in_android /system/bin/logcat -d -b main -s Zygote:I borshevik:W | tail -20
+            } >"$logs/orphan-reaper.txt" 2>&1
+            fail orphan-reaper-kills "the process left in $fake_group is still alive ten seconds after Zygote's line (see orphan-reaper.txt)"
+            in_android /system/bin/kill -9 "$sleeper" 2>/dev/null
+        fi
+    fi
+    in_android /system/bin/rmdir "$fake_group" "${fake_group%/*}" 2>/dev/null
+
+    # Last, as it restarts Android: a SurfaceFlinger crash, as in Waydroid's,
+    # makes control#crash-watchdog restart the whole container rather than leave
+    # Android half-restarted without display, input or network.
     local init_before init_after sf gateway record answered="" problems=""
     init_before="$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -pH)"
     sf="$(in_android /system/bin/pidof surfaceflinger 2>/dev/null | tr -d '\r')"
@@ -534,7 +585,29 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
         fail crash-watchdog-restart "no surfaceflinger running to crash"
         return
     fi
+    # What happens in the first seconds is what tells a watchdog that did not
+    # fire from a call that went nowhere, and it is gone from Android's log by
+    # the time the checks below end: zygote's state, whether the host's
+    # hardware service is still registered, and the host's own log, every half
+    # second for fifteen, kept whatever the outcome.
+    local trace="$logs/crash-watchdog-trace.txt" log_start
+    log_start="$(wc -l < /var/lib/waydroid/waydroid.log)"
+    echo "$(date +%T.%N) SIGABRT to surfaceflinger $sf, init $init_before" >"$trace"
     in_android /system/bin/kill -ABRT "$sf" 2>/dev/null
+    for _ in $(seq 30); do
+        printf '%s zygote=%s init=%s %s\n' "$(date +%T.%N)" \
+            "$(in_android /system/bin/getprop init.svc.zygote 2>/dev/null | tr -d '\r')" \
+            "$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -pH 2>/dev/null)" \
+            "$(in_android /system/bin/service check waydroidhardware 2>/dev/null | tr -d '\r')" >>"$trace"
+        sleep 0.5
+    done
+    { echo "--- Android's borshevik lines"
+      in_android /system/bin/logcat -d -b main -s borshevik:*
+      echo "--- crash-restarts"
+      cat "$record" 2>/dev/null
+      echo "--- the host's waydroid.log since the crash"
+      tail -n +$((log_start + 1)) /var/lib/waydroid/waydroid.log | grep -v 'lxc-info'
+    } >>"$trace" 2>&1
     for _ in $(seq 60); do
         init_after="$(lxc-info -P /var/lib/waydroid/lxc -n waydroid -pH 2>/dev/null)"
         [[ -n "$init_after" && "$init_after" != "$init_before" ]] && break
@@ -555,7 +628,7 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
         { in_android /system/bin/getprop | grep -E 'init\.svc\.(zygote|surfaceflinger|borshevik_crash_watchdog|vendor\.hwcomposer)'
           in_android /system/bin/logcat -d -b all | grep -iE 'borshevik|zygote|surfaceflinger.*(restart|died|exit)|init *:.*(zygote|borshevik)' | tail -80
         } >"$logs/crash-watchdog.txt" 2>&1
-        fail crash-watchdog-restart "$problems(see crash-watchdog.txt)"
+        fail crash-watchdog-restart "$problems(see crash-watchdog.txt and crash-watchdog-trace.txt)"
     fi
 }
 

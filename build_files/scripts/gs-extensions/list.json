@@ -51,7 +51,8 @@
         "repo": "https://github.com/CleoMenezesJr/weather-oclock",
         "dir": "weatheroclock@CleoMenezesJr.github.io",
         "schemas": "schemas",
-        "branch": "v51.0"
+        "branch": "v50.0",
+        "forceGnomeVersion": true
     },
     {
         "repo": "https://github.com/komorebinator/twitchlive-extension",
