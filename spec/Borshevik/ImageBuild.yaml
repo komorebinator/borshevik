@@ -83,14 +83,14 @@ components:
     src: build_files/scripts/configure-repos.sh
     functions:
       - id: run
-        description: "Disables fedora-cisco-openh264 in /usr/share/dnf5/repos.d/, where Fedora keeps its repository files since Fedora 45 and which rpm-ostree reads too, and does nothing when the base does not ship it. The build installs nothing from it, and it broke builds: one server behind codecs.fedoraproject.org, 54.205.131.252, which GitHub's runners resolve to, answers 404 for its metadata for every Fedora release, and rpm-ostree refreshes every enabled repository on each call and fails the transaction on it, ignoring the repository's skip_if_unavailable, which dnf5 honours (decisions#broke-builds). Disabled for good rather than for the build alone (decisions#for-good): the openh264 packages the base ships stay installed, and a user who wants another one enables the repository on their machine."
+        description: "Disables fedora-cisco-openh264 in /usr/share/dnf5/repos.d/, where Fedora keeps its repository files since Fedora 45 and which rpm-ostree reads too, and does nothing when the base does not ship it. The build installs nothing from it, and it broke builds: one server behind codecs.fedoraproject.org, 54.205.131.252, which GitHub's runners resolve to, answers 404 for its metadata for every Fedora release, and rpm-ostree refreshes every enabled repository on each call and fails the transaction on it, ignoring the repository's skip_if_unavailable, which dnf5 honours (decisions#broke-builds). Disabled for good rather than for the build alone (decisions#for-good). The base ships only Fedora's noopenh264, a stub of libopenh264 that libavcodec, freerdp-libs and libheif link against, so it stays: H.264 plays through ffmpeg's own decoder and VA-API and encodes through libx264 and the hardware encoders, and only ffmpeg's libopenh264 encoder fails with it. A user who needs Cisco's OpenH264 itself enables the repository on their machine and installs it there."
         decisions:
           - id: broke-builds
             description: "Tried against that server: rpm-ostree failed the transaction on its 404, ignoring skip_if_unavailable; both base builds of that day failed this way."
             upstream: rpm-ostree refreshes every enabled repository on each call and fails the transaction on one whose metadata cannot be fetched, ignoring skip_if_unavailable, which dnf5 honours
             date: 2026-10-21
           - id: for-good
-            description: fedora-cisco-openh264 is disabled in the image, not only for the build.
+            description: "fedora-cisco-openh264 is disabled in the image, not only for the build, and Cisco's OpenH264 is never put in the image in place of noopenh264: Cisco's patent licence covers a binary the user downloads from Cisco's servers, which a repository enabled on the machine gives and an image Borshevik distributes would not."
             by: author
   - id: install-kernel
     type: "@Script"
