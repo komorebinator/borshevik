@@ -4,4 +4,4 @@ platform: OCI container image (Fedora Atomic / rpm-ostree), published by the Fed
 repository: https://docs.fedoraproject.org/en-US/fedora-silverblue/
 registry: quay.io/fedora-ostree-desktops
 tags:
-  - "<FEDORA_MAJOR_VERSION> — e.g. 44; tracks the current Fedora release"
+  - "<FEDORA_MAJOR_VERSION> — e.g. 45; tracks the current Fedora release"
