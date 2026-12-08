@@ -111,5 +111,8 @@
   "changes_failed": "Не удалось получить список изменений",
   "changes_none": "Пакеты не изменились",
   "changes_search": "Поиск пакетов",
-  "changes_not_found": "Ничего не найдено"
+  "changes_not_found": "Ничего не найдено",
+  "changes_pull_requests": "Borshevik",
+  "changes_pull_requests_removed": "Borshevik, отменено",
+  "changes_extensions": "Расширения"
 }

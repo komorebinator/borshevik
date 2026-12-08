@@ -2,6 +2,7 @@
 // Keep UI logic deterministic: compute everything from (a) rpm-ostree facts and (b) last check result.
 
 import { extractBuildTime, formatTimestamp, extractOrigin, extractTag, extractDigest, inferVariantAndChannelFromOrigin } from './rpm_ostree.js';
+import { deploymentRoot } from './image_changes.js';
 
 function _bestOriginWithTag(booted) {
   const candidates = [
@@ -61,6 +62,8 @@ export function buildFacts({ i18n, osRelease, parsed }) {
     stagedDigest,
     bootedChecksum: booted?.checksum || null,
     nextChecksum: nextDeployment?.checksum || null,
+    bootedRoot: deploymentRoot(booted),
+    nextRoot: deploymentRoot(nextDeployment),
     nextTime,
     hasRollback,
     rollbackTime

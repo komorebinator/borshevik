@@ -23,6 +23,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXT_JSON="${SCRIPT_DIR}/gs-extensions/list.json"
 DEST="/usr/share/gnome-shell/extensions"
 OFF_BY_DEFAULT=/usr/share/borshevik/extensions-off-by-default
+# What each entry installed, for the Image Manager to tell which extensions an update changes
+MANIFEST=/usr/share/borshevik/extensions.json
+MANIFEST_LINES="$(mktemp)"
 
 # Dependencies: jq curl unzip git glib-compile-schemas rsync tar
 for cmd in jq curl unzip git glib-compile-schemas rsync tar patch; do
@@ -52,6 +55,19 @@ record_off() { # entry, DEST's listing before it
     echo "   → Off by default: $(tr '\n' ' ' <<<"$added")"
 }
 
+# Records the entry's repository, exactly what was installed from it (ref), and the uuid and
+# name of each extension it added to DEST.
+record_manifest() { # repository URL, ref, DEST's listing before the entry
+    local added uuid exts
+    [[ -n "$2" ]] || { echo "Error: no ref known for $1" >&2; exit 1; }
+    added="$(LC_ALL=C comm -13 <(echo "$3") <(LC_ALL=C ls "$DEST"))"
+    exts="$(for uuid in $added; do
+        jq -c --arg uuid "$uuid" '{uuid: $uuid, name: (.name // $uuid)}' "$DEST/$uuid/metadata.json"
+    done | jq -sc .)"
+    jq -cn --arg repo "${1%.git}" --arg ref "$2" --argjson extensions "$exts" \
+        '{repo: $repo, ref: $ref, extensions: $extensions}' >>"$MANIFEST_LINES"
+}
+
 jq -e 'type=="array"' "$EXT_JSON" >/dev/null || {
     echo "Error: JSON must be an array" >&2
     exit 1
@@ -79,6 +95,7 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
     before=$(LC_ALL=C ls "$DEST" 2>/dev/null || true)
     tmp=$(mktemp -d)
     ext_src=""
+    ref=""
 
     # Resolve source → ext_src
     if [[ "$repo_url" =~ github\.com ]]; then
@@ -91,8 +108,13 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
             # IP once their hourly limit is spent
             if [[ -n "$tag" ]]; then
                 dl="https://github.com/$repo_path/releases/download/$tag/$asset"
+                ref="$tag"
             else
                 dl="https://github.com/$repo_path/releases/latest/download/$asset"
+                # The latest release's page redirects to .../releases/tag/<tag>, outside the API too
+                ref="$(curl -fsSI -o /dev/null -w '%{redirect_url}' "https://github.com/$repo_path/releases/latest")"
+                ref="${ref##*/releases/tag/}"
+                [[ "$ref" != *"/"* ]] || ref=""
             fi
             curl -fsSL "$dl" -o "$tmp/ext.zip" || {
                 echo "Error: cannot download $dl"
@@ -104,12 +126,14 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
 
         elif [[ -z "$branch" ]]; then
             echo " • Downloading $archive-ball of latest release for $repo_path"
+            release_json=$(curl -fsSL "${auth[@]}" "$api_rel")
+            ref=$(jq -r '.tag_name' <<<"$release_json")
             if [[ "$archive" == "tar" ]]; then
-                dl=$(curl -fsSL "${auth[@]}" "$api_rel" | jq -r '.tarball_url')
+                dl=$(jq -r '.tarball_url' <<<"$release_json")
                 curl -fsSL "${auth[@]}" "$dl" -o "$tmp/source.tar.gz"
                 mkdir "$tmp/unpacked" && tar -xzf "$tmp/source.tar.gz" -C "$tmp/unpacked"
             else
-                dl=$(curl -fsSL "${auth[@]}" "$api_rel" | jq -r '.zipball_url')
+                dl=$(jq -r '.zipball_url' <<<"$release_json")
                 curl -fsSL "${auth[@]}" "$dl" -o "$tmp/source.zip"
                 unzip -q "$tmp/source.zip" -d "$tmp/unpacked"
             fi
@@ -126,6 +150,9 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
             git clone --depth 1 --branch "$branch" "$repo_url" "$tmp/repo"
             ext_src="$tmp/repo"
         fi
+        if [[ -d "$tmp/repo" ]]; then
+            ref="$(git -C "$tmp/repo" rev-parse HEAD)"
+        fi
     else
         if [[ -n "$commit" ]]; then
             echo " • Cloning $repo_path${branch:+ (branch: $branch)} at commit $commit"
@@ -136,6 +163,7 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
             git clone --depth 1 ${branch:+--branch "$branch"} "$repo_url" "$tmp/repo"
         fi
         ext_src="$tmp/repo"
+        ref="$(git -C "$tmp/repo" rev-parse HEAD)"
     fi
 
     # apply dir
@@ -172,6 +200,7 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
         echo "   → Running custom script $script_rel"
         (cd "$ext_src" && exec "$script_path")
         record_off "$ENTRY" "$before"
+        record_manifest "$repo_url" "$ref" "$before"
 
         rm -rf "$tmp"
         continue
@@ -204,8 +233,12 @@ jq -c '.[]' "$EXT_JSON" | while read -r ENTRY; do
         echo " → Forced shell-version to [$ver]"
     fi
     record_off "$ENTRY" "$before"
+    record_manifest "$repo_url" "$ref" "$before"
 
     rm -rf "$tmp"
 done
+
+jq -s . "$MANIFEST_LINES" >"$MANIFEST"
+rm -f "$MANIFEST_LINES"
 
 echo "✔ All GNOME extensions installed."

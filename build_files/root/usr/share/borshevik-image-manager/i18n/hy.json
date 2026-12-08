@@ -111,5 +111,8 @@
   "changes_failed": "Չհաջողվեց ստանալ փոփոխությունների ցանկը",
   "changes_none": "Փաթեթները չեն փոխվել",
   "changes_search": "Փաթեթների որոնում",
-  "changes_not_found": "Ոչինչ չի գտնվել"
+  "changes_not_found": "Ոչինչ չի գտնվել",
+  "changes_pull_requests": "Borshevik",
+  "changes_pull_requests_removed": "Borshevik, չեղարկված",
+  "changes_extensions": "Ընդլայնումներ"
 }

@@ -36,6 +36,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          # the whole history and origin/main, for pull-request-history
+          fetch-depth: 0
+
+      # before the build, which sees no git history: the image carries the file
+      - name: Write pull request history
+        run: bash .github/scripts/pull-request-history.sh build_files/root/usr/share/borshevik/pull-requests.json "${{ github.server_url }}/${{ github.repository }}"
 
       - name: Set build date
         run: echo "BUILD_DATE=$(date -u +%d.%m.%Y)" >> "$GITHUB_ENV"

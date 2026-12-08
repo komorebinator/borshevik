@@ -3,3 +3,5 @@ cosign.key
 _build_*
 output
 _build-*/**
+# written by .github/scripts/pull-request-history.sh in CI
+build_files/root/usr/share/borshevik/pull-requests.json

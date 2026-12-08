@@ -735,7 +735,13 @@ class MainWindow extends Adw.ApplicationWindow {
     const toCommit = this._facts?.nextChecksum;
     if (!fromCommit || !toCommit)
       return;
-    new ChangesDialog({ i18n: this._app.i18n, fromCommit, toCommit }).present(this);
+    new ChangesDialog({
+      i18n: this._app.i18n,
+      fromCommit,
+      toCommit,
+      fromRoot: this._facts.bootedRoot,
+      toRoot: this._facts.nextRoot
+    }).present(this);
   }
 
   async _doReboot() {

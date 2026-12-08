@@ -111,5 +111,8 @@
   "changes_failed": "Could not list the changes",
   "changes_none": "No package changes",
   "changes_search": "Search packages",
-  "changes_not_found": "No packages found"
+  "changes_not_found": "No packages found",
+  "changes_pull_requests": "Borshevik",
+  "changes_pull_requests_removed": "Borshevik, taken back",
+  "changes_extensions": "Extensions"
 }

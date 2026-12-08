@@ -5,9 +5,10 @@ import Gtk from 'gi://Gtk';
 import GObject from 'gi://GObject';
 
 import { PkgChange, runPackageDiff } from './rpm_ostree.js';
+import { imageChanges } from './image_changes.js';
 
-// Sections in the order they are shown, each with its i18n key.
-const SECTIONS = [
+// Package groups in the order they are shown, each with its i18n key.
+const PACKAGE_SECTIONS = [
   [PkgChange.UPGRADED, 'changes_upgraded'],
   [PkgChange.ADDED, 'changes_added'],
   [PkgChange.REMOVED, 'changes_removed'],
@@ -38,12 +39,41 @@ function _installCss() {
   _cssInstalled = true;
 }
 
-// The packages a downloaded update changes against the running system: the
-// rpm-ostree package diff of the booted deployment's commit and the staged one's,
-// filtered by package name from the search entry under the header.
+// What the dialog showed for each pair of deployment commits, for as long as the
+// app runs: two commits name their content exactly, so a result never goes stale.
+const _cache = new Map();
+
+function _loadChanges({ fromCommit, toCommit, fromRoot, toRoot }) {
+  const key = `${fromCommit}:${toCommit}`;
+  if (!_cache.has(key)) {
+    const promise = (async () => {
+      const packages = await runPackageDiff(fromCommit, toCommit);
+      return { packages, ...imageChanges(fromRoot, toRoot) };
+    })();
+    // A failure is not kept, so the next opening tries again.
+    promise.catch(() => _cache.delete(key));
+    _cache.set(key, promise);
+  }
+  return _cache.get(key);
+}
+
+// A commit is shown by its first seven characters, a tag as it is.
+function _shortRef(ref) {
+  return /^[0-9a-f]{40}$/.test(ref ?? '') ? ref.slice(0, 7) : ref;
+}
+
+function _fromTo(from, to) {
+  if (from && to)
+    return `${from} → ${to}`;
+  return to ?? from ?? '';
+}
+
+// What a downloaded update changes against the running system: Borshevik's pull
+// requests, the extensions and the packages, filtered by the search entry under
+// the header.
 export const ChangesDialog = GObject.registerClass(
 class ChangesDialog extends Adw.Dialog {
-  constructor({ i18n, fromCommit, toCommit }) {
+  constructor({ i18n, fromCommit, toCommit, fromRoot, toRoot }) {
     super({
       title: i18n.t('changes_title'),
       content_width: 480,
@@ -76,13 +106,13 @@ class ChangesDialog extends Adw.Dialog {
     toolbar.set_content(this._stack);
     this.set_child(toolbar);
 
-    this._load(fromCommit, toCommit);
+    this._load({ fromCommit, toCommit, fromRoot, toRoot });
   }
 
-  async _load(fromCommit, toCommit) {
+  async _load(args) {
     let changes;
     try {
-      changes = await runPackageDiff(fromCommit, toCommit);
+      changes = await _loadChanges(args);
     } catch (e) {
       logError(e, 'rpm-ostree db diff failed');
       // The status page reads its description as Pango markup.
@@ -91,33 +121,34 @@ class ChangesDialog extends Adw.Dialog {
       return;
     }
 
-    if (!changes.length) {
+    const page = new Adw.PreferencesPage();
+
+    const prs = changes.pullRequests;
+    if (prs) {
+      const prRow = p => ({ title: p.title || `#${p.number}`, subtitle: `#${p.number}`, url: p.url });
+      this._addSection(page, 'changes_pull_requests', prs.added.map(prRow));
+      this._addSection(page, 'changes_pull_requests_removed', prs.removed.map(prRow));
+    }
+
+    if (changes.extensions) {
+      this._addSection(page, 'changes_extensions', changes.extensions.map(e => ({
+        title: e.name,
+        subtitle: _fromTo(_shortRef(e.from), _shortRef(e.to)),
+        url: e.url
+      })));
+    }
+
+    for (const [change, key] of PACKAGE_SECTIONS) {
+      this._addSection(page, key, changes.packages
+        .filter(c => c.change === change)
+        .map(c => ({ title: c.name, subtitle: _fromTo(c.from, c.to) })));
+    }
+
+    if (!this._sections.length) {
       this._showStatus('emblem-ok-symbolic', this._i18n.t('changes_none'), '');
       return;
     }
 
-    const page = new Adw.PreferencesPage();
-    for (const [change, key] of SECTIONS) {
-      const items = changes.filter(c => c.change === change);
-      if (!items.length)
-        continue;
-      const group = new Adw.PreferencesGroup();
-      const rows = [];
-      for (const c of items) {
-        let subtitle;
-        if (change === PkgChange.ADDED)
-          subtitle = c.to;
-        else if (change === PkgChange.REMOVED)
-          subtitle = c.from;
-        else
-          subtitle = `${c.from} → ${c.to}`;
-        const row = new Adw.ActionRow({ title: c.name, subtitle, activatable: false });
-        group.add(row);
-        rows.push({ row, name: c.name.toLowerCase() });
-      }
-      page.add(group);
-      this._sections.push({ group, key, rows });
-    }
     this._stack.add_named(page, 'list');
 
     // Typing anywhere in the dialog goes to the search entry.
@@ -127,6 +158,42 @@ class ChangesDialog extends Adw.Dialog {
     this._search.grab_focus();
   }
 
+  // One group of rows; a row with a url opens it in the browser.
+  _addSection(page, key, items) {
+    if (!items.length)
+      return;
+    const group = new Adw.PreferencesGroup();
+    const rows = [];
+    for (const item of items) {
+      // Titles come from package names, extensions and pull requests: never markup.
+      const row = new Adw.ActionRow({
+        title: item.title,
+        subtitle: item.subtitle,
+        use_markup: false,
+        activatable: Boolean(item.url)
+      });
+      if (item.url) {
+        row.add_suffix(new Gtk.Image({ icon_name: 'adw-external-link-symbolic' }));
+        row.connect('activated', () => this._open(item.url));
+      }
+      group.add(row);
+      rows.push({ row, text: item.title.toLowerCase() });
+    }
+    page.add(group);
+    this._sections.push({ group, key, rows });
+  }
+
+  _open(uri) {
+    const launcher = new Gtk.UriLauncher({ uri });
+    launcher.launch(this.get_root(), null, (l, res) => {
+      try {
+        l.launch_finish(res);
+      } catch (e) {
+        logError(e, `Could not open ${uri}`);
+      }
+    });
+  }
+
   _applyFilter() {
     if (!this._sections.length)
       return;
@@ -134,8 +201,8 @@ class ChangesDialog extends Adw.Dialog {
     let total = 0;
     for (const { group, key, rows } of this._sections) {
       let shown = 0;
-      for (const { row, name } of rows) {
-        const match = !query || name.includes(query);
+      for (const { row, text } of rows) {
+        const match = !query || text.includes(query);
         row.visible = match;
         if (match)
           shown++;

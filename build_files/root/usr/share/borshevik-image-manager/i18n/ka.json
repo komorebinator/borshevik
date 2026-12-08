@@ -111,5 +111,8 @@
   "changes_failed": "ცვლილებების სიის მიღება ვერ მოხერხდა",
   "changes_none": "პაკეტები არ შეცვლილა",
   "changes_search": "პაკეტების ძიება",
-  "changes_not_found": "ვერაფერი მოიძებნა"
+  "changes_not_found": "ვერაფერი მოიძებნა",
+  "changes_pull_requests": "Borshevik",
+  "changes_pull_requests_removed": "Borshevik, გაუქმებული",
+  "changes_extensions": "გაფართოებები"
 }
