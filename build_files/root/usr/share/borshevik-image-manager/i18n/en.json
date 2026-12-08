@@ -101,5 +101,15 @@
   "android_removing": "Removing Android",
   "android_busy_install": "Android is being installed in another window. This page will update when it finishes.",
   "android_busy_upgrade": "Android is being updated in the background. This page will update when it finishes.",
-  "android_busy_remove": "Android is being removed in another window. This page will update when it finishes."
+  "android_busy_remove": "Android is being removed in another window. This page will update when it finishes.",
+  "changes": "Changes",
+  "changes_title": "Changes in this update",
+  "changes_upgraded": "Updated",
+  "changes_added": "Added",
+  "changes_removed": "Removed",
+  "changes_downgraded": "Downgraded",
+  "changes_failed": "Could not list the changes",
+  "changes_none": "No package changes",
+  "changes_search": "Search packages",
+  "changes_not_found": "No packages found"
 }

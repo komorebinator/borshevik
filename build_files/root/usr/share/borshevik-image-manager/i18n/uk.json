@@ -101,5 +101,15 @@
   "android_removing": "Видалення Android",
   "android_busy_install": "Android встановлюється в іншому вікні. Сторінка оновиться, коли встановлення завершиться.",
   "android_busy_upgrade": "Android оновлюється у фоні. Сторінка оновиться, коли оновлення завершиться.",
-  "android_busy_remove": "Android видаляється в іншому вікні. Сторінка оновиться, коли видалення завершиться."
+  "android_busy_remove": "Android видаляється в іншому вікні. Сторінка оновиться, коли видалення завершиться.",
+  "changes": "Зміни",
+  "changes_title": "Зміни в оновленні",
+  "changes_upgraded": "Оновлено",
+  "changes_added": "Додано",
+  "changes_removed": "Видалено",
+  "changes_downgraded": "Відкочено до старої версії",
+  "changes_failed": "Не вдалося отримати список змін",
+  "changes_none": "Пакунки не змінилися",
+  "changes_search": "Пошук пакунків",
+  "changes_not_found": "Нічого не знайдено"
 }

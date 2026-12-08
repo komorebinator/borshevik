@@ -101,5 +101,15 @@
   "android_removing": "Android-ի հեռացում",
   "android_busy_install": "Android-ը տեղադրվում է մեկ այլ պատուհանում։ Էջը կթարմացվի, երբ տեղադրումն ավարտվի։",
   "android_busy_upgrade": "Android-ը թարմացվում է ֆոնային ռեժիմում։ Էջը կթարմացվի, երբ թարմացումն ավարտվի։",
-  "android_busy_remove": "Android-ը հեռացվում է մեկ այլ պատուհանում։ Էջը կթարմացվի, երբ հեռացումն ավարտվի։"
+  "android_busy_remove": "Android-ը հեռացվում է մեկ այլ պատուհանում։ Էջը կթարմացվի, երբ հեռացումն ավարտվի։",
+  "changes": "Փոփոխություններ",
+  "changes_title": "Թարմացման փոփոխությունները",
+  "changes_upgraded": "Թարմացված",
+  "changes_added": "Ավելացված",
+  "changes_removed": "Հեռացված",
+  "changes_downgraded": "Վերադարձված հին տարբերակի",
+  "changes_failed": "Չհաջողվեց ստանալ փոփոխությունների ցանկը",
+  "changes_none": "Փաթեթները չեն փոխվել",
+  "changes_search": "Փաթեթների որոնում",
+  "changes_not_found": "Ոչինչ չի գտնվել"
 }

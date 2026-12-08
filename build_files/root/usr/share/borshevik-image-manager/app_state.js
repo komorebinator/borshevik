@@ -59,6 +59,8 @@ export function buildFacts({ i18n, osRelease, parsed }) {
     currentOrigin,
     needsReboot: Boolean(nextDeployment),
     stagedDigest,
+    bootedChecksum: booted?.checksum || null,
+    nextChecksum: nextDeployment?.checksum || null,
     nextTime,
     hasRollback,
     rollbackTime

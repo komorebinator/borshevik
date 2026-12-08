@@ -101,5 +101,15 @@
   "android_removing": "Выдаленне Android",
   "android_busy_install": "Android усталёўваецца ў іншым акне. Старонка абновіцца, калі ўсталяванне скончыцца.",
   "android_busy_upgrade": "Android абнаўляецца ў фоне. Старонка абновіцца, калі абнаўленне скончыцца.",
-  "android_busy_remove": "Android выдаляецца ў іншым акне. Старонка абновіцца, калі выдаленне скончыцца."
+  "android_busy_remove": "Android выдаляецца ў іншым акне. Старонка абновіцца, калі выдаленне скончыцца.",
+  "changes": "Змены",
+  "changes_title": "Змены ў абнаўленні",
+  "changes_upgraded": "Абноўлена",
+  "changes_added": "Дададзена",
+  "changes_removed": "Выдалена",
+  "changes_downgraded": "Адкочана да старой версіі",
+  "changes_failed": "Не ўдалося атрымаць спіс змен",
+  "changes_none": "Пакеты не змяніліся",
+  "changes_search": "Пошук пакетаў",
+  "changes_not_found": "Нічога не знойдзена"
 }

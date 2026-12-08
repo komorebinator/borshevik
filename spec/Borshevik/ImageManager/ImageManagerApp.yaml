@@ -83,7 +83,7 @@ components:
         description: Update availability with download size, 'no new updates', 'update pending reboot', or the error of the last check. Selectable.
       - id: update-ready-row
         type: "@View"
-        description: "'Reboot to apply update' with the staged build's time, and a Reboot button that asks GNOME's session manager for its own reboot dialog (util#requestRebootInteractive). The button is disabled for only about a second after a click: the D-Bus call reports success even when the user cancels that dialog, so the app cannot tell a cancel from a reboot in progress, and a permanently disabled button would leave the user stuck after cancelling."
+        description: "'Reboot to apply update' with the staged build's time, a Changes button that opens changes-dialog on the booted and the staged or pending deployment's commits (facts.bootedChecksum, facts.nextChecksum), and a Reboot button that asks GNOME's session manager for its own reboot dialog (util#requestRebootInteractive). The Reboot button is disabled for only about a second after a click: the D-Bus call reports success even when the user cancels that dialog, so the app cannot tell a cancel from a reboot in progress, and a permanently disabled button would leave the user stuck after cancelling."
         visible: false
         states:
           - id: reboot-pending
@@ -153,6 +153,18 @@ components:
         description: After confirmation, runs promote-to-stable for the booted digest and variant in progress-window, without a pkexec retry — it acts on GitHub, not on this machine.
       - id: _reportIssue
         description: "Opens a new GitHub issue for this repository with a prefilled body, built in English whatever the UI language since the maintainer reads it: a prompt to describe the problem, then the image, variant, channel, build time, digest and uptime, each written as 'unknown' when not known."
+  - id: changes-dialog
+    type: "@View"
+    src: build_files/root/usr/share/borshevik-image-manager/changes_dialog.js
+    description: "What a downloaded update changes, package by package: the packages rpm-ostree#runPackageDiff finds between the booted deployment's commit and the staged or pending one's, grouped as updated, added, removed and downgraded, each with its version before and after. Opened from update-ready-row, so it exists only while an update waits for a reboot (decisions#after-download). A search entry under the header filters the rows by package name as the user types, and typing anywhere in the dialog goes to it; groups with nothing matching are hidden and each group's count is of what matches. The list starts right under the search entry rather than below the preferences page's usual top margin. A diff that fails shows its error in place of the list."
+    decisions:
+      - id: after-download
+        description: "The package list is shown only once the update is on disk, not when a check finds it. Before the download nothing on the machine lists the new image's packages: `rpm-ostree upgrade --check --preview` reports only layer counts and sizes for a container image, and the layer history in the registry's image config names packages for some 280 of about 2000, inherited from Fedora's chunked base and blind to what Borshevik's own layers change. After the download rpm-ostree's db diff reads both commits' rpmdb locally, exactly and without privileges or network; and automatic updates stage every day, so an update is usually already downloaded when the user opens the app."
+        rejected:
+          - "Showing the list before the download from a label the build writes with the image's full rpm list, diffed against the local rpmdb: a CI step after every final build, version comparison in the app, and nothing for images built before it"
+          - "Reading the packages from the layer history in the registry's image config: incomplete, and wrong for packages Borshevik replaces"
+        by: author
+        date: 2026-12-08
   - id: progress-window
     type: "@View"
     description: "Modal window for every long-running operation: the command being run, a live terminal with its output, a progress bar, Cancel and Close. The bar pulses until the output shows an `[N/M]` or `(N/M)` counter and then follows it. Cancel kills the process; Close is enabled only once the operation has ended. The terminal is a VTE widget with a plain scrollbar attached to its own adjustment: VTE implements scrolling itself (GtkScrollable) and must not be wrapped in a ScrolledWindow."
@@ -189,7 +201,7 @@ components:
               disabled: true
   - id: rpm-ostree
     type: "JavaScript module holding state of its own"
-    description: Reads `rpm-ostree status --json` and turns deployments into what the app shows — origin, digest, build time, tag — and builds the reference a rebase targets.
+    description: Reads `rpm-ostree status --json` and turns deployments into what the app shows — origin, digest, build time, tag — builds the reference a rebase targets, and lists the packages two deployments differ in.
     src: build_files/root/usr/share/borshevik-image-manager/rpm_ostree.js
     functions:
       - id: parseStatusJson
@@ -204,6 +216,8 @@ components:
         description: "Whether a reboot would change the running system: a deployment is staged or pending. This is the condition behind update-ready-row, and the Update Indicator extension shows its panel icon on the same condition, so the two never disagree about whether an update is waiting."
       - id: getDownloadSize
         description: "How much an update to a reference would download, counted the way the pull itself decides: ostree-container fetches only the layers whose blob it does not already hold as an `ostree/container/blob/` ref in /sysroot/ostree/repo, whichever deployment brought them. So it sums the sizes `skopeo inspect` gives for the reference's layers, leaving out every layer whose digest is among those refs (`ostree refs`, readable without privileges). Returns the formatted size, or null on any failure."
+      - id: runPackageDiff
+        description: The packages that differ between two deployment commits, from `rpm-ostree db diff --format=json` — which prints its plain format unless both commits are named. Each is a name, a kind of change (added, removed, upgraded, downgraded) and its version before and after, sorted by name. Added and removed are told by which side of the entry carries a package, PreviousPackage or NewPackage; pkgdiff's numeric code is read only to tell a downgrade (3) from an upgrade (2), the two codes seen in its output — what it uses for the other kinds is documented nowhere rpm-ostree ships. A change shipped for several arches, i686 beside x86_64, is listed once. It reads the rpmdb of commits already on disk, so it needs no privileges and no network; it throws with rpm-ostree's message when the diff fails.
   - id: waydroid
     type: "JavaScript module holding state of its own"
     src: build_files/root/usr/share/borshevik-image-manager/waydroid.js
@@ -233,7 +247,7 @@ components:
     src: build_files/root/usr/share/borshevik-image-manager/app_state.js
     functions:
       - id: buildFacts
-        description: The flat set of facts the window shows — distro name, build time, channel, digest, variant (borshevik, borshevik-nvidia or custom), origin, whether a reboot is needed, staged digest and time, whether a rollback exists and its time. The origin taken is the booted deployment's reference that carries a tag, since the channel is read from the tag; a rollback counts only when it is not the booted deployment.
+        description: The flat set of facts the window shows — distro name, build time, channel, digest, variant (borshevik, borshevik-nvidia or custom), origin, whether a reboot is needed, staged digest and time, the ostree commits of the booted and of the staged or pending deployment, whether a rollback exists and its time. The origin taken is the booted deployment's reference that carries a tag, since the channel is read from the tag; a rollback counts only when it is not the booted deployment.
       - id: computeUiState
         description: Spinner while checking; 'Update' only when a check found an update, otherwise 'Check for updates'; status text for each phase, with 'update pending reboot' when something is staged and nothing newer was found. showReportIssue only when the last check found no updates and nothing is staged — an issue is worth reporting only against a system that is fully up to date.
   - id: command-runner

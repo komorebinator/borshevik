@@ -15,6 +15,7 @@ import { CommandRunner } from './command_runner.js';
 import { SettingsWindow } from './settings_window.js';
 import { ProgressWindow } from './progress_window.js';
 import { AndroidPage } from './android_page.js';
+import { ChangesDialog } from './changes_dialog.js';
 import { readOsRelease, readUptimeSeconds, formatUptime, pickLogoCandidates, firstExistingPath, requestRebootInteractive, isAuthorizationError, runCommandCapture } from './util.js';
 
 const ISSUE_NEW_URL = 'https://github.com/komorebinator/borshevik/issues/new';
@@ -289,6 +290,14 @@ class MainWindow extends Adw.ApplicationWindow {
     this._rebootButton.add_css_class('suggested-action');
     this._rebootButton.connect('clicked', () => this._doReboot());
 
+    // What the downloaded update changes, package by package.
+    this._changesButton = new Gtk.Button({
+      label: i18n.t('changes'),
+      valign: Gtk.Align.CENTER
+    });
+    this._changesButton.connect('clicked', () => this._showChanges());
+
+    this._updateReadyRow.add_suffix(this._changesButton);
     this._updateReadyRow.add_suffix(this._rebootButton);
     this._updateReadyRow.visible = false;
     this._statusGroup.add(this._updateReadyRow);
@@ -719,6 +728,14 @@ class MainWindow extends Adw.ApplicationWindow {
     });
 
     await this._refreshStatus();
+  }
+
+  _showChanges() {
+    const fromCommit = this._facts?.bootedChecksum;
+    const toCommit = this._facts?.nextChecksum;
+    if (!fromCommit || !toCommit)
+      return;
+    new ChangesDialog({ i18n: this._app.i18n, fromCommit, toCommit }).present(this);
   }
 
   async _doReboot() {

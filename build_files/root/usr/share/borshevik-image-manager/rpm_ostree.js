@@ -284,3 +284,55 @@ export async function getDownloadSize(dockerRef) {
     return null;
   }
 }
+
+// Kinds of change a package diff reports.
+export const PkgChange = Object.freeze({
+  ADDED: 'added',
+  REMOVED: 'removed',
+  UPGRADED: 'upgraded',
+  DOWNGRADED: 'downgraded'
+});
+
+// pkgdiff's own code for a package present on both sides that went back to an
+// older version (2 is one that moved forward).
+const PKGDIFF_DOWNGRADED = 3;
+
+// Packages that differ between two deployment commits, as
+// [{ name, change, from, to }] sorted by name; `from`/`to` are EVRs, null where
+// the package is absent on that side.  A change shipped for several arches
+// (i686 beside x86_64) is listed once.  Reads only the local rpmdb of commits
+// already on disk, so it works unprivileged and never touches the network.
+export async function runPackageDiff(fromCommit, toCommit) {
+  const proc = Gio.Subprocess.new(
+    ['rpm-ostree', 'db', 'diff', '--format=json', fromCommit, toCommit],
+    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+  );
+  const { stdout, stderr } = await _communicateUtf8(proc);
+  if (!proc.get_successful())
+    throw new Error((stderr || stdout || 'rpm-ostree db diff failed').trim());
+
+  const json = JSON.parse(stdout);
+  const seen = new Set();
+  const out = [];
+  for (const [name, code, details] of json?.pkgdiff ?? []) {
+    const from = details?.PreviousPackage?.[1] ?? null;
+    const to = details?.NewPackage?.[1] ?? null;
+    // Added and removed are told by which side the package is on, not by code.
+    let change;
+    if (from === null && to === null)
+      continue;
+    else if (from === null)
+      change = PkgChange.ADDED;
+    else if (to === null)
+      change = PkgChange.REMOVED;
+    else
+      change = code === PKGDIFF_DOWNGRADED ? PkgChange.DOWNGRADED : PkgChange.UPGRADED;
+    const key = `${name}|${change}|${from}|${to}`;
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    out.push({ name, change, from, to });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
+}

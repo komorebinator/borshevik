@@ -101,5 +101,15 @@
   "android_removing": "Удаление Android",
   "android_busy_install": "Android устанавливается в другом окне. Страница обновится, когда установка закончится.",
   "android_busy_upgrade": "Android обновляется в фоне. Страница обновится, когда обновление закончится.",
-  "android_busy_remove": "Android удаляется в другом окне. Страница обновится, когда удаление закончится."
+  "android_busy_remove": "Android удаляется в другом окне. Страница обновится, когда удаление закончится.",
+  "changes": "Изменения",
+  "changes_title": "Изменения в обновлении",
+  "changes_upgraded": "Обновлено",
+  "changes_added": "Добавлено",
+  "changes_removed": "Удалено",
+  "changes_downgraded": "Откачено к старой версии",
+  "changes_failed": "Не удалось получить список изменений",
+  "changes_none": "Пакеты не изменились",
+  "changes_search": "Поиск пакетов",
+  "changes_not_found": "Ничего не найдено"
 }
