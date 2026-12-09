@@ -36,6 +36,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          # the whole history and origin/main, for pull-request-history
+          fetch-depth: 0
+
+      # before the build, which sees no git history: the image carries the file
+      - name: Write pull request history
+        run: bash .github/scripts/pull-request-history.sh build_files/root/usr/share/borshevik/pull-requests.json "${{ github.server_url }}/${{ github.repository }}"
 
       - name: Set build date
         run: echo "BUILD_DATE=$(date -u +%d.%m.%Y)" >> "$GITHUB_ENV"
@@ -117,7 +124,7 @@ jobs:
 
       - name: Install Cosign
         if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Get image digest
         id: digest

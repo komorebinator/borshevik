@@ -129,6 +129,30 @@ grep -q borshevik-smoke.png /usr/share/gnome-background-properties/borshevik.xml
     bad+="Settings' list (gnome-background-properties/borshevik.xml) lacks it; "
 [[ -z "$bad" ]] && ok wallpaper || fail wallpaper "$bad"
 
+# 13. the files the Image Manager tells an update's pull requests and extensions from are
+# there and complete: without them its sections are only quietly missing
+bad=""
+prs=/usr/share/borshevik/pull-requests.json
+exts=/usr/share/borshevik/extensions.json
+if ! jq -e '(.repository | type == "string" and length > 0) and
+        (.pull_requests | type == "array" and length > 0) and
+        all(.pull_requests[]; (.number | type == "number") and (.title | type == "string"))' \
+        "$prs" >/dev/null 2>&1; then
+    bad+="$prs missing, unreadable or incomplete; "
+fi
+if ! jq -e 'type == "array" and all(.[]; (.repo | type == "string") and (.ref | type == "string" and length > 0))' \
+        "$exts" >/dev/null 2>&1; then
+    bad+="$exts missing, unreadable or an entry lacks its repo or ref; "
+else
+    for dir in /usr/share/gnome-shell/extensions/*/; do
+        uuid="$(basename "$dir")"
+        rpm -qf "$dir" >/dev/null 2>&1 && continue
+        jq -e --arg u "$uuid" 'any(.[].extensions[]; .uuid == $u)' "$exts" >/dev/null ||
+            bad+="$exts does not name $uuid; "
+    done
+fi
+[[ -z "$bad" ]] && ok image-changes || fail image-changes "$bad"
+
 if [[ "$failed" -eq 0 ]]; then
     echo "all checks pass"
 fi

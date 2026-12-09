@@ -1,4 +1,4 @@
-description: "GJS/GTK4+libadwaita application for managing the Borshevik OS image — checking for updates, applying updates, rolling back, rebasing to a different channel or variant, promoting a build to stable, and toggling automatic updates — and, on a tab of its own, the same for Android (@WaydroidApp): installing it, updating its image, and removing it. Single-instance through its GApplication id, org.borshevik.ImageManager, so launching it again only presents the open window. `--page android` (or `system`) opens it on that tab, or switches the open window to it — passed to the running instance as its show-page action — which is how the App Manager sends a user who has just installed Android to the Android tab and its registration steps (@AppManagerApp#components#window#fields#MODULES). main.js hands GApplication the program name before the arguments, as C's argv has it, since gjs's ARGV leaves it out and an option would otherwise be taken for the name. Everything it does to the system goes through rpm-ostree, systemd, GNOME's session manager and @WaydroidApp#components#control; it holds no state of its own between runs."
+description: "GJS/GTK4+libadwaita application for managing the Borshevik OS image — checking for updates, applying updates, rolling back, rebasing to a different channel or variant, showing what an update changes, and toggling automatic updates — and, on a tab of its own, the same for Android (@WaydroidApp): installing it, updating its image, and removing it. Single-instance through its GApplication id, org.borshevik.ImageManager, so launching it again only presents the open window. `--page android` (or `system`) opens it on that tab, or switches the open window to it — passed to the running instance as its show-page action — which is how the App Manager sends a user who has just installed Android to the Android tab and its registration steps (@AppManagerApp#components#window#fields#MODULES). main.js hands GApplication the program name before the arguments, as C's argv has it, since gjs's ARGV leaves it out and an option would otherwise be taken for the name. Everything it does to the system goes through rpm-ostree, systemd, GNOME's session manager and @WaydroidApp#components#control; it holds no state of its own between runs."
 extends: "@Application"
 platform: GJS
 src:
@@ -7,7 +7,7 @@ src:
 components:
   - id: main-window
     type: "@View"
-    description: "Main window, with two tabs switched from header-bar: System, made of every element below except android-page, and Android, which is android-page. The System tab shows which image is running and how long the system has been up, checks for and applies updates, links to reporting an issue, and hosts rollback, reboot and the entry points to settings and promotion. On construction it reads the status and then runs a non-interactive update check in the background, so the window opens already knowing whether an update exists; a failure of that check is shown in status-label rather than raised. Refreshes the status when settings-window reports a finished rebase."
+    description: "Main window, with two tabs switched from header-bar: System, made of every element below except android-page, and Android, which is android-page. The System tab shows which image is running and how long the system has been up, checks for and applies updates, links to reporting an issue, and hosts rollback, reboot and the entry points to settings and to what the running version changed. On construction it reads the status and then runs a non-interactive update check in the background, so the window opens already knowing whether an update exists; a failure of that check is shown in status-label rather than raised. Refreshes the status when settings-window reports a finished rebase."
     src: build_files/root/usr/share/borshevik-image-manager/main_window.js
     fields:
       - id: this._facts
@@ -33,7 +33,7 @@ components:
     components:
       - id: header-bar
         type: "@View"
-        description: The tab switcher, System and Android, in its middle. Menu with Settings, About, and Promote to stable — the last shown only while the booted image is a Borshevik variant on the `latest` channel, since promotion moves `:stable` onto a build from `:latest` and has no meaning for anything else.
+        description: "The tab switcher, System and Android, in its middle. Menu with Settings, What's new in this version, and Borshevik news. What's new opens changes-dialog on the rollback deployment and the booted one (facts.rollbackChecksum, facts.bootedChecksum and their roots) — what the running system changed when it came to this version, which after a rollback is what it took back; it is insensitive while there is no rollback deployment, as on a fresh install. Borshevik news opens https://borshevik.org/news in the browser, which picks the site's language. There is no About: the app has no version of its own apart from the image, whose build time and digest header-section already shows."
       - id: header-section
         type: "@View"
         description: The running system at a glance, centred at the top.
@@ -83,7 +83,7 @@ components:
         description: Update availability with download size, 'no new updates', 'update pending reboot', or the error of the last check. Selectable.
       - id: update-ready-row
         type: "@View"
-        description: "'Reboot to apply update' with the staged build's time, and a Reboot button that asks GNOME's session manager for its own reboot dialog (util#requestRebootInteractive). The button is disabled for only about a second after a click: the D-Bus call reports success even when the user cancels that dialog, so the app cannot tell a cancel from a reboot in progress, and a permanently disabled button would leave the user stuck after cancelling."
+        description: "'Reboot to apply update' with the staged build's time, a Changes button that opens changes-dialog on the booted and the staged or pending deployment's commits and roots (facts.bootedChecksum, facts.nextChecksum, facts.bootedRoot, facts.nextRoot), and a Reboot button that asks GNOME's session manager for its own reboot dialog (util#requestRebootInteractive). The Reboot button is disabled for only about a second after a click: the D-Bus call reports success even when the user cancels that dialog, so the app cannot tell a cancel from a reboot in progress, and a permanently disabled button would leave the user stuck after cancelling."
         visible: false
         states:
           - id: reboot-pending
@@ -149,10 +149,33 @@ components:
         description: "Re-reads the status first, so that an update automatic updates have already staged is known before the check and its download size is not reported again. Then runs `rpm-ostree update --check` unprivileged and classifies the result. Some rpm-ostree versions exit non-zero when a deployment is already staged, so a failing exit counts as no updates, not an error, when the output says there are none or when a deployment is staged or pending. rpm-ostree also reports an update as available when that very update is already staged; in that case the staged digest is compared with the registry's current one (rpm-ostree#getRegistryDigest) and, if they match, the result is no updates — otherwise the user would be offered to download what is waiting for a reboot. The download size shown is rpm-ostree#getDownloadSize for the booted origin, not the size rpm-ostree prints: rpm-ostree counts the layers missing from the booted image only, so it overstates the download whenever a staged or rollback deployment already holds most of them — the usual case, since automatic updates stage every day — and with a deployment staged it prints no layer sizes at all. The size rpm-ostree prints, preferring that of the added layers, is used only when getDownloadSize fails."
       - id: _runWithProgress
         description: Runs a long rpm-ostree operation in progress-window, streaming its output, with the pkexec retry described in this term's guidelines unless the caller opts out; the label in progress-window changes to show pkexec when it is retried.
-      - id: _promoteToStable
-        description: After confirmation, runs promote-to-stable for the booted digest and variant in progress-window, without a pkexec retry — it acts on GitHub, not on this machine.
       - id: _reportIssue
         description: "Opens a new GitHub issue for this repository with a prefilled body, built in English whatever the UI language since the maintainer reads it: a prompt to describe the problem, then the image, variant, channel, build time, digest and uptime, each written as 'unknown' when not known."
+  - id: changes-dialog
+    type: "@View"
+    src: build_files/root/usr/share/borshevik-image-manager/changes_dialog.js
+    description: "What one deployment changes against another, opened two ways: from update-ready-row on the booted and the staged or pending deployment, titled as the changes in this update — so for an update it exists only once the update is downloaded (decisions#after-download) — and from header-bar's What's new on the rollback and the booted deployment, titled as what is new in this version. In order: Borshevik's pull requests the update brings, and those it takes away when it is an older build, each row its title and number, opening the pull request on GitHub (decisions#pull-request-titles); the extensions it changes, each its name and both refs, opening the comparison of the two (image-changes#compareUrl); then the packages rpm-ostree#runPackageDiff finds, grouped as updated, added, removed and downgraded, each with its version before and after. The first two come from image-changes#imageChanges and are left out when it has nothing to say for want of a file. A search entry under the header filters every row by its title as the user types, and typing anywhere in the dialog goes to it; groups with nothing matching are hidden and each group's count is of what matches. The list starts right under the search entry rather than below the preferences page's usual top margin. A package diff that fails shows its error in place of the list."
+    decisions:
+      - id: after-download
+        description: "The package list is shown only once the update is on disk, not when a check finds it. Before the download nothing on the machine lists the new image's packages: `rpm-ostree upgrade --check --preview` reports only layer counts and sizes for a container image, and the layer history in the registry's image config names packages for some 280 of about 2000, inherited from Fedora's chunked base and blind to what Borshevik's own layers change. After the download rpm-ostree's db diff reads both commits' rpmdb locally, exactly and without privileges or network; and automatic updates stage every day, so an update is usually already downloaded when the user opens the app."
+        rejected:
+          - "Showing the list before the download from a label the build writes with the image's full rpm list, diffed against the local rpmdb: a CI step after every final build, version comparison in the app, and nothing for images built before it"
+          - "Reading the packages from the layer history in the registry's image config: incomplete, and wrong for packages Borshevik replaces"
+        by: author
+        date: 2026-12-08
+      - id: pull-request-titles
+        description: Borshevik's own changes are shown as the titles of the pull requests merged into main, the unit a release is made of, linked to the pull request for whoever wants the detail. Their titles are already in git, in the merge commits, for the whole history; a few describe build work a user never sees, which is accepted rather than hidden. English only, as written.
+        rejected:
+          - "Every commit subject: a list several times longer, full of work in progress"
+          - "A `Changelog:` trailer in commits, or a changelog file per change: a rule to keep on every commit, for text the pull request title already gives"
+          - "The pull request description in the window: written for developers, in Markdown GTK does not render, and in git only if the merge commit message were changed to carry it"
+          - "Reading pull requests from GitHub's API during the build: a build that can fail on the API's rate limit (@GnomeExtensions#components#installer#functions#run#decisions#no-api), for what git already holds"
+        by: author
+        date: 2026-12-08
+    fields:
+      - id: _cache
+        type: Map<string, Promise>
+        description: "What the dialog showed for each pair of deployment commits, `<from>:<to>`, kept for as long as the app runs, so opening it again is instant rather than another 0.4 s of rpm-ostree's diff. Two commits name their content exactly, so a result never goes stale; an automatic update that stages a newer build makes a new pair. A failed diff is dropped from it, so the next opening tries again. Never written to disk: the app holds no state between runs."
   - id: progress-window
     type: "@View"
     description: "Modal window for every long-running operation: the command being run, a live terminal with its output, a progress bar, Cancel and Close. The bar pulses until the output shows an `[N/M]` or `(N/M)` counter and then follows it. Cancel kills the process; Close is enabled only once the operation has ended. The terminal is a VTE widget with a plain scrollbar attached to its own adjustment: VTE implements scrolling itself (GtkScrollable) and must not be wrapped in a ScrolledWindow."
@@ -189,7 +212,7 @@ components:
               disabled: true
   - id: rpm-ostree
     type: "JavaScript module holding state of its own"
-    description: Reads `rpm-ostree status --json` and turns deployments into what the app shows — origin, digest, build time, tag — and builds the reference a rebase targets.
+    description: Reads `rpm-ostree status --json` and turns deployments into what the app shows — origin, digest, build time, tag — builds the reference a rebase targets, and lists the packages two deployments differ in.
     src: build_files/root/usr/share/borshevik-image-manager/rpm_ostree.js
     functions:
       - id: parseStatusJson
@@ -204,6 +227,19 @@ components:
         description: "Whether a reboot would change the running system: a deployment is staged or pending. This is the condition behind update-ready-row, and the Update Indicator extension shows its panel icon on the same condition, so the two never disagree about whether an update is waiting."
       - id: getDownloadSize
         description: "How much an update to a reference would download, counted the way the pull itself decides: ostree-container fetches only the layers whose blob it does not already hold as an `ostree/container/blob/` ref in /sysroot/ostree/repo, whichever deployment brought them. So it sums the sizes `skopeo inspect` gives for the reference's layers, leaving out every layer whose digest is among those refs (`ostree refs`, readable without privileges). Returns the formatted size, or null on any failure."
+      - id: runPackageDiff
+        description: The packages that differ between two deployment commits, from `rpm-ostree db diff --format=json` — which prints its plain format unless both commits are named. Each is a name, a kind of change (added, removed, upgraded, downgraded) and its version before and after, sorted by name. Added and removed are told by which side of the entry carries a package, PreviousPackage or NewPackage; pkgdiff's numeric code is read only to tell a downgrade (3) from an upgrade (2), the two codes seen in its output — what it uses for the other kinds is documented nowhere rpm-ostree ships. A change shipped for several arches, i686 beside x86_64, is listed once. It reads the rpmdb of commits already on disk, so it needs no privileges and no network; it throws with rpm-ostree's message when the diff fails.
+  - id: image-changes
+    type: JavaScript module holding state of its own
+    src: build_files/root/usr/share/borshevik-image-manager/image_changes.js
+    description: "What two deployments differ in beyond their packages: Borshevik's pull requests and the extensions, from the files the build writes into every image — @BorshevikWorkflow#components#pull-request-history's pull-requests.json and @GnomeExtensions#components#installer#functions#run's extensions.json, both under /usr/share/borshevik/. Each image carries its whole state, not a delta from the one before, so the difference is worked out here, between whichever two images a machine has — an update that skips builds lists everything the skipped ones brought. Reads them from the deployments' own trees under /ostree/deploy, which any user may read, so it needs no privileges and no network. No GTK in it."
+    functions:
+      - id: deploymentRoot
+        description: The directory a deployment's tree is checked out in, `/ostree/deploy/<osname>/deploy/<checksum>.<serial>`, from its entry in `rpm-ostree status --json`; null when the entry lacks any of the three.
+      - id: imageChanges
+        description: "From one deployment root to another: `pullRequests`, those the second image lists and the first does not (`added`) and the reverse (`removed`, which a move to an older build gives), matched by number; and `extensions`, one per repository whose ref differs, added or removed, each with its name and both refs. Either is null when either image lacks its file or it does not parse — an image built before the files existed, or by hand — since nothing can be said about it then, rather than an empty list that would read as no change."
+      - id: compareUrl
+        description: "The web page showing what changed in an extension's repository between two refs: `<repo>/compare/<from>...<to>` on GitHub, `<repo>/-/compare/<from>...<to>` on GitLab; the repository itself when one side is missing or the host is neither."
   - id: waydroid
     type: "JavaScript module holding state of its own"
     src: build_files/root/usr/share/borshevik-image-manager/waydroid.js
@@ -233,7 +269,7 @@ components:
     src: build_files/root/usr/share/borshevik-image-manager/app_state.js
     functions:
       - id: buildFacts
-        description: The flat set of facts the window shows — distro name, build time, channel, digest, variant (borshevik, borshevik-nvidia or custom), origin, whether a reboot is needed, staged digest and time, whether a rollback exists and its time. The origin taken is the booted deployment's reference that carries a tag, since the channel is read from the tag; a rollback counts only when it is not the booted deployment.
+        description: The flat set of facts the window shows — distro name, build time, channel, digest, variant (borshevik, borshevik-nvidia or custom), origin, whether a reboot is needed, staged digest and time, the ostree commits and tree roots (image-changes#deploymentRoot) of the booted, of the staged or pending and of the rollback deployment, whether a rollback exists and its time. The origin taken is the booted deployment's reference that carries a tag, since the channel is read from the tag; a rollback counts only when it is not the booted deployment.
       - id: computeUiState
         description: Spinner while checking; 'Update' only when a check found an update, otherwise 'Check for updates'; status text for each phase, with 'update pending reboot' when something is staged and nothing newer was found. showReportIssue only when the last check found no updates and nothing is staged — an issue is worth reporting only against a system that is fully up to date.
   - id: command-runner
@@ -255,10 +291,6 @@ components:
     type: "@Script"
     description: On-PATH entry point. Starts the app with `gjs -m`, which it cannot do without — the app is written as ES modules.
     src: build_files/root/usr/bin/borshevik-image-manager
-  - id: promote-to-stable
-    type: "@Script"
-    description: "CLI that moves `:stable` onto a given build: starts the @BorshevikWorkflow#components#promote-image-to-stable workflow on main with the digest and variant, then follows that run to its end so its progress shows in progress-window. Needs `gh` signed in with rights to run workflows on the repository; the menu item offers it to anyone, so for everyone else it fails there."
-    src: build_files/root/usr/bin/borshevik-promote-to-stable
   - id: i18n
     type: "JavaScript module holding state of its own"
     description: Message catalogue — one JSON dictionary per language in i18n/, English always loaded as the fallback. The language comes from the first of LANGUAGE, LC_ALL, LC_MESSAGES, LANG; a key missing from it falls back to English, and a dictionary that is missing or does not parse falls back to English as a whole. Dictionaries are found next to main.js, so a run from the working tree uses the working tree's.
