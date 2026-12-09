@@ -70,7 +70,7 @@ steps:
     when: main carries the change and no image built from main does
     operation: "@GitHub#recipes#run_workflow(workflow=<build-base.yml or build-borshevik.yml, by the layer the change touches>)"
   - id: built_from_main
-    description: "A build from main carrying the change is on `:latest` — still the testing channel — and waits to be chosen for users. On a machine running that build, the Image Manager's Promote to stable menu item starts the same workflow for the booted digest and variant. A build whose `org.borshevik.packages` label differs from `:stable`'s — Fedora moved a package Borshevik rebuilds to a new version, or main brought new patches — is run in the virtual machine before it is chosen (@BorshevikWorkflow#recipes#try_in_vm, from main), where the scenarios of those packages are selected by themselves; one that fails is not promoted, and the failure is a new change, from `requested`."
+    description: A build from main carrying the change is on `:latest` — still the testing channel — and waits to be chosen for users. The promotion is started by hand, with the chosen build's digest and variant; the Image Manager no longer offers it, since its users are not the ones who choose what ships. A build whose `org.borshevik.packages` label differs from `:stable`'s — Fedora moved a package Borshevik rebuilds to a new version, or main brought new patches — is run in the virtual machine before it is chosen (@BorshevikWorkflow#recipes#try_in_vm, from main), where the scenarios of those packages are selected by themselves; one that fails is not promoted, and the failure is a new change, from `requested`.
     when: an image built from main carrying the change is on `:latest`, and `:stable` does not carry the change
     operation: "@GitHub#recipes#run_workflow(workflow=promote-image-to-stable.yml, ref=main, inputs=variant=<variant> digest=<digest>)"
   - id: on_stable
@@ -175,7 +175,7 @@ components:
   - id: promote-image-to-stable
     type: "@Pipeline"
     platform: GitHub Actions
-    description: Moves `:stable` of one variant onto a chosen digest, tags the same manifest `stable-<DD.MM.YYYY>` (@BorshevikWorkflow#channels#stable), and signs it again. Run by hand with the variant and a sha256 digest; the move is a manifest retag, no rebuild. The Image Manager's Promote to stable starts it for the booted build (@ImageManagerApp#components#promote-to-stable).
+    description: Moves `:stable` of one variant onto a chosen digest, tags the same manifest `stable-<DD.MM.YYYY>` (@BorshevikWorkflow#channels#stable), and signs it again. Run by hand with the variant and a sha256 digest; the move is a manifest retag, no rebuild.
     src: .github/workflows/promote-image-to-stable.yml
   - id: clean-images
     type: "@Pipeline"

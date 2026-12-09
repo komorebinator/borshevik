@@ -26,7 +26,6 @@
   "rollback_target": "Վերադարձի թիրախ",
   "not_available": "Հասանելի չէ",
   "menu_settings": "Կարգավորումներ",
-  "menu_about": "Ծրագրի մասին",
   "settings_title": "Կարգավորումներ",
   "variant": "Տարբերակ",
   "variant_standard": "Ստանդարտ",
@@ -54,15 +53,9 @@
   "error": "Սխալ",
   "ok": "Լավ",
   "close": "Փակել",
-  "about_details": "rpm-ostree-ի պարզ գրաֆիկական ինտերֆեյս. թարմացումների ստուգում, թարմացում, վերագործարկում, հետ վերադարձ և պատկերների rebase.",
   "digest": "Ստուգիչ գումար",
   "applying_update": "Թարմացման կիրառում",
   "applying_rebase": "Rebase-ի կիրառում",
-  "promote_to_stable": "Պատկերը stable դարձնել",
-  "promote_to_stable_confirm_title": "stable դարձնե՞լ",
-  "promote_to_stable_confirm_body": "Սա ընթացիկ պատկերը կտեղափոխի stable ալիք: Շարունակե՞լ:",
-  "promoting_to_stable": "Stable ալիք տեղափոխում",
-  "promote_complete": "Պատկերը stable է նշված",
   "uptime": "Աշխատանքի ժամանակ",
   "uptime_days": "օր",
   "report_issue": "Հաղորդել խնդրի մասին",
@@ -114,5 +107,7 @@
   "changes_not_found": "Ոչինչ չի գտնվել",
   "changes_pull_requests": "Borshevik",
   "changes_pull_requests_removed": "Borshevik, չեղարկված",
-  "changes_extensions": "Ընդլայնումներ"
+  "changes_extensions": "Ընդլայնումներ",
+  "whats_new": "Ինչն է նոր այս տարբերակում",
+  "news": "Borshevik-ի նորությունները"
 }

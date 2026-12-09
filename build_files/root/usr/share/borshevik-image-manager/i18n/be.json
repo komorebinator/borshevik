@@ -26,7 +26,6 @@
   "rollback_target": "Мэта адкату",
   "not_available": "Недаступна",
   "menu_settings": "Налады",
-  "menu_about": "Аб праграме",
   "settings_title": "Налады",
   "variant": "Варыянт",
   "variant_standard": "Стандартны",
@@ -54,15 +53,9 @@
   "error": "Памылка",
   "ok": "ОК",
   "close": "Закрыць",
-  "about_details": "Просты графічны інтэрфейс да rpm-ostree: праверка абнаўленняў, абнаўленне, перазагрузка для прымянення, адкат і rebase вобразаў.",
   "digest": "Дайджэст",
   "applying_update": "Прымяненне абнаўлення",
   "applying_rebase": "Прымяненне rebase",
-  "promote_to_stable": "Зрабіць вобраз stable",
-  "promote_to_stable_confirm_title": "Зрабіць вобраз stable?",
-  "promote_to_stable_confirm_body": "Гэта перамесціць бягучы вобраз у канал stable. Працягнуць?",
-  "promoting_to_stable": "Пераход да stable",
-  "promote_complete": "Вобраз пазначаны як stable",
   "uptime": "Час працы",
   "uptime_days": "д",
   "report_issue": "Паведаміць пра праблему",
@@ -114,5 +107,7 @@
   "changes_not_found": "Нічога не знойдзена",
   "changes_pull_requests": "Borshevik",
   "changes_pull_requests_removed": "Borshevik, адменена",
-  "changes_extensions": "Пашырэнні"
+  "changes_extensions": "Пашырэнні",
+  "whats_new": "Што новага ў гэтай версіі",
+  "news": "Навіны Borshevik"
 }

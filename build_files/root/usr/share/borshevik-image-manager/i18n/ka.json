@@ -26,7 +26,6 @@
   "rollback_target": "დაბრუნების სამიზნე",
   "not_available": "მიუწვდომელია",
   "menu_settings": "პარამეტრები",
-  "menu_about": "პროგრამის შესახებ",
   "settings_title": "პარამეტრები",
   "variant": "ვარიანტი",
   "variant_standard": "სტანდარტული",
@@ -54,15 +53,9 @@
   "error": "შეცდომა",
   "ok": "კარგი",
   "close": "დახურვა",
-  "about_details": "rpm-ostree-ის მარტივი გრაფიკული გარე: განახლებების შემოწმება, განახლება, გადატვირთვა, წინა ვერსიაზე დაბრუნება და სახეების rebase.",
   "digest": "ჰეში",
   "applying_update": "განახლების გამოყენება",
   "applying_rebase": "Rebase-ის გამოყენება",
-  "promote_to_stable": "სახის stable-ად გადაყვანა",
-  "promote_to_stable_confirm_title": "stable-ად გადაყვანა?",
-  "promote_to_stable_confirm_body": "ეს მიმდინარე სახეს stable არხზე გადაიყვანს. გაგრძელება?",
-  "promoting_to_stable": "stable-ად გადაყვანა",
-  "promote_complete": "სახე stable-ად გადაიყვანეს",
   "uptime": "მუშაობის დრო",
   "uptime_days": "დ",
   "report_issue": "პრობლემის შეტყობინება",
@@ -114,5 +107,7 @@
   "changes_not_found": "ვერაფერი მოიძებნა",
   "changes_pull_requests": "Borshevik",
   "changes_pull_requests_removed": "Borshevik, გაუქმებული",
-  "changes_extensions": "გაფართოებები"
+  "changes_extensions": "გაფართოებები",
+  "whats_new": "რა არის ახალი ამ ვერსიაში",
+  "news": "Borshevik-ის სიახლეები"
 }

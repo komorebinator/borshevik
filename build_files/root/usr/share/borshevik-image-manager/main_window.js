@@ -19,6 +19,8 @@ import { ChangesDialog } from './changes_dialog.js';
 import { readOsRelease, readUptimeSeconds, formatUptime, pickLogoCandidates, firstExistingPath, requestRebootInteractive, isAuthorizationError, runCommandCapture } from './util.js';
 
 const ISSUE_NEW_URL = 'https://github.com/komorebinator/borshevik/issues/new';
+// The site picks the language of the news from the browser's.
+const NEWS_URL = 'https://borshevik.org/news';
 const DEFAULT_WIDTH = 580;
 const DEFAULT_HEIGHT = 500;
 
@@ -81,10 +83,10 @@ class MainWindow extends Adw.ApplicationWindow {
 
     const header = new Adw.HeaderBar();
 
-    // Menu — пересобирается при каждом обновлении фактов через _updatePromoteMenuItem
     this._menu = new Gio.Menu();
-    this._menuShowPromote = false; // текущее состояние, чтобы не пересобирать без нужды
-    this._rebuildMenu(false);
+    this._menu.append(i18n.t('menu_settings'), 'app.open-settings');
+    this._menu.append(i18n.t('whats_new'), 'app.whats-new');
+    this._menu.append(i18n.t('news'), 'app.news');
 
     const menuButton = new Gtk.MenuButton({
       icon_name: 'open-menu-symbolic',
@@ -97,14 +99,15 @@ class MainWindow extends Adw.ApplicationWindow {
     actionSettings.connect('activate', () => this._openSettings());
     this._app.add_action(actionSettings);
 
-    const actionPromote = new Gio.SimpleAction({ name: 'promote-to-stable' });
-    actionPromote.connect('activate', () => this._promoteToStable());
-    this._app.add_action(actionPromote);
-    this._promoteAction = actionPromote;
+    // What the running version changed against the rollback deployment; off until
+    // the status shows there is one.
+    this._whatsNewAction = new Gio.SimpleAction({ name: 'whats-new', enabled: false });
+    this._whatsNewAction.connect('activate', () => this._showWhatsNew());
+    this._app.add_action(this._whatsNewAction);
 
-    const actionAbout = new Gio.SimpleAction({ name: 'about' });
-    actionAbout.connect('activate', () => this._showAbout());
-    this._app.add_action(actionAbout);
+    const actionNews = new Gio.SimpleAction({ name: 'news' });
+    actionNews.connect('activate', () => this._openNews());
+    this._app.add_action(actionNews);
 
     // Two tabs: the OS image and Android. Busy operations use a separate window.
     // Not vertically homogeneous: each tab is as tall as its own content, and
@@ -374,8 +377,7 @@ class MainWindow extends Adw.ApplicationWindow {
     this._rollbackRow.set_subtitle(this._facts.rollbackTime);
     this._rollbackButton.set_sensitive(this._facts.hasRollback);
 
-    // Update promote to stable menu item
-    this._updatePromoteMenuItem();
+    this._whatsNewAction.set_enabled(Boolean(this._facts.hasRollback && this._facts.rollbackChecksum && this._facts.bootedChecksum));
 
     this._applyUiState();
 
@@ -730,6 +732,7 @@ class MainWindow extends Adw.ApplicationWindow {
     await this._refreshStatus();
   }
 
+  // What the downloaded update changes against the running system.
   _showChanges() {
     const fromCommit = this._facts?.bootedChecksum;
     const toCommit = this._facts?.nextChecksum;
@@ -737,10 +740,28 @@ class MainWindow extends Adw.ApplicationWindow {
       return;
     new ChangesDialog({
       i18n: this._app.i18n,
+      title: this._app.i18n.t('changes_title'),
       fromCommit,
       toCommit,
       fromRoot: this._facts.bootedRoot,
       toRoot: this._facts.nextRoot
+    }).present(this);
+  }
+
+  // What the running system changed when it came to this version: from the
+  // rollback deployment to the booted one.
+  _showWhatsNew() {
+    const fromCommit = this._facts?.rollbackChecksum;
+    const toCommit = this._facts?.bootedChecksum;
+    if (!fromCommit || !toCommit)
+      return;
+    new ChangesDialog({
+      i18n: this._app.i18n,
+      title: this._app.i18n.t('whats_new'),
+      fromCommit,
+      toCommit,
+      fromRoot: this._facts.rollbackRoot,
+      toRoot: this._facts.bootedRoot
     }).present(this);
   }
 
@@ -777,55 +798,6 @@ class MainWindow extends Adw.ApplicationWindow {
     win.present();
   }
 
-  _rebuildMenu(showPromote) {
-    const i18n = this._app.i18n;
-    this._menu.remove_all();
-    this._menu.append(i18n.t('menu_settings'), 'app.open-settings');
-    if (showPromote)
-      this._menu.append(i18n.t('promote_to_stable'), 'app.promote-to-stable');
-    this._menu.append(i18n.t('menu_about'), 'app.about');
-    this._menuShowPromote = showPromote;
-  }
-
-  _updatePromoteMenuItem() {
-    const shouldShow = Boolean(
-      this._facts &&
-      this._facts.channel === 'latest' &&
-      (this._facts.variant === 'borshevik' || this._facts.variant === 'borshevik-nvidia')
-    );
-    if (shouldShow !== this._menuShowPromote)
-      this._rebuildMenu(shouldShow);
-  }
-
-  async _promoteToStable() {
-    const i18n = this._app.i18n;
-
-    const confirmed = await this._confirm({
-      heading: i18n.t('promote_to_stable_confirm_title'),
-      body: i18n.t('promote_to_stable_confirm_body'),
-      confirmId: 'promote',
-      confirmLabel: i18n.t('apply'),
-      appearance: Adw.ResponseAppearance.SUGGESTED
-    });
-    if (!confirmed) return;
-
-    if (!this._facts || !this._facts.digest || this._facts.digest === i18n.t('unknown')) {
-      this._showInfo('Cannot promote: digest not available');
-      return;
-    }
-
-    const argv = [
-      '/usr/bin/borshevik-promote-to-stable',
-      this._facts.digest,   // already has sha256: prefix
-      this._facts.variant
-    ];
-
-    await this._runWithProgress(argv, i18n.t('promoting_to_stable'), {
-      withAuthRetry: false,
-      onSuccess: async () => this._showInfo(i18n.t('promote_complete'))
-    });
-  }
-
   _reportIssue() {
     // The body is read by the maintainer, so it is always in English.
     const f = this._facts ?? {};
@@ -856,16 +828,14 @@ class MainWindow extends Adw.ApplicationWindow {
     }
   }
 
-  _showAbout() {
-    const i18n = this._app.i18n;
-    const about = new Adw.AboutWindow({
-      transient_for: this,
-      application_name: i18n.t('app_name'),
-      developer_name: 'Borshevik',
-      version: '1.0',
-      comments: i18n.t('about_details')
-    });
-    about.present();
+  _openNews() {
+    try {
+      Gio.AppInfo.launch_default_for_uri(NEWS_URL, null);
+    } catch (e) {
+      logError(e, 'Failed to open the news page');
+      const msg = e?.message ? e.message : String(e);
+      this._showInfo(`${this._app.i18n.t('error')}: ${msg}`);
+    }
   }
 
   async _confirmRollback() {

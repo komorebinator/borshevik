@@ -26,7 +26,6 @@
   "rollback_target": "Ціль відкату",
   "not_available": "Недоступно",
   "menu_settings": "Параметри",
-  "menu_about": "Про програму",
   "settings_title": "Параметри",
   "variant": "Варіант",
   "variant_standard": "Стандартний",
@@ -54,15 +53,9 @@
   "error": "Помилка",
   "ok": "ОК",
   "close": "Закрити",
-  "about_details": "Простий графічний інтерфейс до rpm-ostree: перевірка оновлень, оновлення, перезавантаження для застосування, відкат та rebase образів.",
   "digest": "Дайджест",
   "applying_update": "Застосування оновлення",
   "applying_rebase": "Застосування rebase",
-  "promote_to_stable": "Зробити образ stable",
-  "promote_to_stable_confirm_title": "Зробити образ stable?",
-  "promote_to_stable_confirm_body": "Це перемістить поточний образ до каналу stable. Продовжити?",
-  "promoting_to_stable": "Переведення до stable",
-  "promote_complete": "Образ позначено як stable",
   "uptime": "Час роботи",
   "uptime_days": "д",
   "report_issue": "Повідомити про проблему",
@@ -114,5 +107,7 @@
   "changes_not_found": "Нічого не знайдено",
   "changes_pull_requests": "Borshevik",
   "changes_pull_requests_removed": "Borshevik, скасовано",
-  "changes_extensions": "Розширення"
+  "changes_extensions": "Розширення",
+  "whats_new": "Що нового в цій версії",
+  "news": "Новини Borshevik"
 }

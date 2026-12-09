@@ -64,6 +64,8 @@ export function buildFacts({ i18n, osRelease, parsed }) {
     nextChecksum: nextDeployment?.checksum || null,
     bootedRoot: deploymentRoot(booted),
     nextRoot: deploymentRoot(nextDeployment),
+    rollbackChecksum: hasRollback ? (rollback?.checksum || null) : null,
+    rollbackRoot: hasRollback ? deploymentRoot(rollback) : null,
     nextTime,
     hasRollback,
     rollbackTime

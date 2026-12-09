@@ -73,9 +73,9 @@ function _fromTo(from, to) {
 // the header.
 export const ChangesDialog = GObject.registerClass(
 class ChangesDialog extends Adw.Dialog {
-  constructor({ i18n, fromCommit, toCommit, fromRoot, toRoot }) {
+  constructor({ i18n, title, fromCommit, toCommit, fromRoot, toRoot }) {
     super({
-      title: i18n.t('changes_title'),
+      title,
       content_width: 480,
       content_height: 600
     });
