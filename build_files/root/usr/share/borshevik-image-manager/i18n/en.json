@@ -102,7 +102,7 @@
   "changes_removed": "Removed",
   "changes_downgraded": "Downgraded",
   "changes_failed": "Could not list the changes",
-  "changes_none": "No package changes",
+  "changes_none": "No changes",
   "changes_search": "Search packages",
   "changes_not_found": "No packages found",
   "changes_pull_requests": "Borshevik",

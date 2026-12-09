@@ -102,7 +102,7 @@
   "changes_removed": "Видалено",
   "changes_downgraded": "Відкочено до старої версії",
   "changes_failed": "Не вдалося отримати список змін",
-  "changes_none": "Пакунки не змінилися",
+  "changes_none": "Змін немає",
   "changes_search": "Пошук пакунків",
   "changes_not_found": "Нічого не знайдено",
   "changes_pull_requests": "Borshevik",

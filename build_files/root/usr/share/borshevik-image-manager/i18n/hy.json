@@ -102,7 +102,7 @@
   "changes_removed": "Հեռացված",
   "changes_downgraded": "Վերադարձված հին տարբերակի",
   "changes_failed": "Չհաջողվեց ստանալ փոփոխությունների ցանկը",
-  "changes_none": "Փաթեթները չեն փոխվել",
+  "changes_none": "Փոփոխություններ չկան",
   "changes_search": "Փաթեթների որոնում",
   "changes_not_found": "Ոչինչ չի գտնվել",
   "changes_pull_requests": "Borshevik",

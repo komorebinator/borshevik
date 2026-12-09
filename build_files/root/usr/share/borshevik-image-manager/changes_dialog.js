@@ -145,7 +145,7 @@ class ChangesDialog extends Adw.Dialog {
     }
 
     if (!this._sections.length) {
-      this._showStatus('emblem-ok-symbolic', this._i18n.t('changes_none'), '');
+      this._showStatus(null, this._i18n.t('changes_none'), '');
       return;
     }
 
