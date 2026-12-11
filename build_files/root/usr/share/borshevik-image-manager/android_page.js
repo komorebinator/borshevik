@@ -94,10 +94,20 @@ class AndroidPage extends Adw.Bin {
     });
 
     // The waydroid icon comes with the waydroid package; fall back to a stock
-    // one wherever it is missing rather than show a broken image.
+    // one wherever it is missing rather than show a broken image. Asked of the
+    // theme, not left to a ThemedIcon name list, which GTK resolves theme by
+    // theme and so finds Adwaita's phone before hicolor's waydroid
+    // (android-page#decisions#icon-by-lookup in spec/).
+    const display = Gdk.Display.get_default();
+    const hasWaydroidIcon = display !== null
+      && Gtk.IconTheme.get_for_display(display).has_icon('waydroid');
+    // The same size and gap to the title as the System tab's logo (124 px,
+    // 18 px: the box's spacing plus this margin), so switching tabs moves
+    // neither the picture nor the title.
     const icon = new Gtk.Image({
-      gicon: Gio.ThemedIcon.new_from_names(['waydroid', 'phone-symbolic']),
-      pixel_size: 96,
+      icon_name: hasWaydroidIcon ? 'waydroid' : 'phone-symbolic',
+      pixel_size: 124,
+      margin_bottom: 2,
       halign: Gtk.Align.CENTER
     });
     box.append(icon);
