@@ -7,12 +7,14 @@
 set -euo pipefail
 
 home="$(getent passwd tester | cut -d: -f6)"
-# a private D-Bus session, since tester is not logged in yet; the writes go to
-# tester's user-db, which then overrides the image's default list
-runuser -u tester -- env -u XDG_RUNTIME_DIR HOME="$home" dbus-run-session -- sh -c '
-    gsettings set org.gnome.shell enabled-extensions "[]"
-    gsettings set org.gnome.shell disabled-extensions "[]"
-    gsettings set org.gnome.shell disable-user-extensions true
-    echo "enabled-extensions: $(gsettings get org.gnome.shell enabled-extensions)"
-    echo "disabled-extensions: $(gsettings get org.gnome.shell disabled-extensions)"
-    echo "disable-user-extensions: $(gsettings get org.gnome.shell disable-user-extensions)"'
+# written into tester's own dconf database, since tester is not logged in yet and
+# the image has no private bus to run gsettings on; the user-db then overrides
+# the image's default list
+bash /var/tmp/borshevik-user-dconf.sh tester "[org/gnome/shell]
+enabled-extensions=@as []
+disabled-extensions=@as []
+disable-user-extensions=true"
+# reading needs no bus: dconf reads its databases directly
+for key in enabled-extensions disabled-extensions disable-user-extensions; do
+    echo "$key: $(runuser -u tester -- env -i PATH="$PATH" HOME="$home" gsettings get org.gnome.shell "$key")"
+done

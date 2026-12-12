@@ -27,7 +27,7 @@ FOREIGN_DEFAULT=text/x-borshevik-test=org.gnome.TextEditor.desktop
 TIMER=borshevik-waydroid-update.timer
 SERVICE=borshevik-waydroid-update.service
 CONTAINER=waydroid-container.service
-CONFIG=/usr/share/borshevik/waydroid/config.json
+CONFIG=/usr/share/borshevik/waydroid/config/config.json
 # launch: the wrapper `waydroid` on PATH is, the unit it applies the
 # configuration through, and where control records the configuration applied
 LAUNCH=/usr/libexec/borshevik/borshevik-waydroid-launch
@@ -103,6 +103,37 @@ expected_bridge() {
     esac
 }
 
+# This machine's virtio GPU has no 3D, and Android's hardware rendering, which
+# Waydroid picks for it, crashes SurfaceFlinger in a loop. Borshevik leaves the
+# choice to Waydroid (control#rendering), so the scenario switches Android to
+# software rendering itself, right after each install and before Android first
+# starts: Waydroid's two properties into waydroid.cfg, applied by configure,
+# which regenerates Android's properties and keeps them, writing only config's
+# own. Checks first that install wrote no rendering of its own.
+software_rendering_for_this_machine() { # suffix
+    local s="$1" egl
+    egl="$(sed -n 's/^ro\.hardware\.egl[[:space:]]*=[[:space:]]*//p' /var/lib/waydroid/waydroid.cfg | tail -n1)"
+    [[ -z "$egl" ]] && ok "rendering-left-to-waydroid$s" \
+        || fail "rendering-left-to-waydroid$s" "install wrote ro.hardware.egl=$egl into waydroid.cfg"
+    python3 -c '
+import configparser
+path = "/var/lib/waydroid/waydroid.cfg"
+cfg = configparser.ConfigParser()
+cfg.optionxform = str
+cfg.read(path)
+if not cfg.has_section("properties"):
+    cfg.add_section("properties")
+cfg["properties"]["ro.hardware.gralloc"] = "default"
+cfg["properties"]["ro.hardware.egl"] = "swiftshader"
+with open(path, "w") as f:
+    cfg.write(f)'
+    if logged "software-rendering$s" "$CONTROL" configure; then
+        ok "software-rendering$s"
+    else
+        fail "software-rendering$s" "configure failed: $(tail_of "software-rendering$s")"
+    fi
+}
+
 # what an install must leave behind; used after both installs
 check_installed() { # suffix
     local s="$1" version bridge
@@ -143,16 +174,6 @@ check_installed() { # suffix
         sed -n 's/^ro\.dalvik\.vm\.native\.bridge[[:space:]]*=[[:space:]]*//p' | tail -n1)"
     [[ "$bridge" == "$(expected_bridge)" ]] && ok "translation$s" \
         || fail "translation$s" "native bridge is '$bridge', expected $(expected_bridge) for this CPU"
-
-    # the machine's virtio GPU cannot render Android in hardware: install must
-    # have switched it to software rendering, or Android never boots here
-    if [[ "$("$CONTROL" rendering)" == software ]]; then
-        local gralloc egl
-        gralloc="$(sed -n 's/^ro\.hardware\.gralloc[[:space:]]*=[[:space:]]*//p' /var/lib/waydroid/waydroid.cfg | tail -n1)"
-        egl="$(sed -n 's/^ro\.hardware\.egl[[:space:]]*=[[:space:]]*//p' /var/lib/waydroid/waydroid.cfg | tail -n1)"
-        [[ "$gralloc" == default && "$egl" == swiftshader ]] && ok "software-rendering$s" \
-            || fail "software-rendering$s" "rendering is software, but waydroid.cfg has gralloc='$gralloc' egl='$egl'"
-    fi
 
     if find /var/lib/waydroid/overlay -iname '*GmsCore*' -o -iname '*Phonesky*' 2>/dev/null | grep -q .; then
         fail "no-microg$s" "microG is in /var/lib/waydroid/overlay"
@@ -205,7 +226,7 @@ EOF
         grep -Fqx "$key = $value" /var/lib/waydroid/lxc/waydroid/config \
             || problems+="'$key = $value' not in the LXC config ($(grep -E "^[[:space:]]*${key//./\\.}[[:space:]]*=" /var/lib/waydroid/lxc/waydroid/config | head -1)); "
     done < <(python3 -c 'import json, sys
-for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v}")' /usr/share/borshevik/waydroid/config.json)
+for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v}")' /usr/share/borshevik/waydroid/config/config.json)
     [[ -z "$problems" ]] && ok "lxc-config$s" || fail "lxc-config$s" "$problems"
 
     # Fedora's kernel builds hid-playstation, so the DualSense's layout is
@@ -372,6 +393,8 @@ if [[ "$rc" -eq 0 ]] && grep -qx '::module android' "$logs/prepare.log" \
 else
     fail modules-prepare "exit $rc: $(tail_of prepare)"
 fi
+
+software_rendering_for_this_machine ""
 
 # --- 5. what the install left -------------------------------------------------
 check_installed ""
@@ -717,10 +740,11 @@ else
 fi
 
 # --- 9. launch: out of sight, applying the configuration on the way ----------
-# Every command runs in tester's user manager, as the apps GNOME launches do,
-# where polkit judges it by tester's graphical session, and finds `waydroid` on
-# PATH as the wrapper.
-in_user_manager() { systemd-run --user -M "${user}@" --collect --quiet -- "$@"; }
+# Every command runs as GNOME launches an app: in a scope of its own in tester's
+# user manager, where polkit judges it by tester's graphical session, a session
+# it starts outlives it, and its exit status and output are the command's own.
+# It finds `waydroid` on PATH as the wrapper.
+in_user_manager() { as_user systemd-run --user --scope --quiet -- "$@"; }
 stop_session() {
     as_user waydroid session stop >/dev/null 2>&1
     for _ in $(seq 20); do session_running || break; sleep 3; done
@@ -752,8 +776,10 @@ metered="$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/N
 echo stale > "$CONFIG_DIGEST"
 times_before="$(datetimes)"
 since="$(date '+%Y-%m-%d %H:%M:%S')"
-in_user_manager waydroid app launch com.android.settings
-in_user_manager waydroid app launch com.android.settings
+in_user_manager waydroid app launch com.android.settings </dev/null >"$logs/launch-grid-1.log" 2>&1 &
+first=$!
+in_user_manager waydroid app launch com.android.settings </dev/null >"$logs/launch-grid-2.log" 2>&1 &
+wait "$first" "$!"
 problems=""
 wait_focus com.android.settings 300 || problems+="Settings never in focus inside Android ($(focus_in_android)); "
 starts="$(configure_starts "$since")"
@@ -788,7 +814,7 @@ for cmd in "status" "app list"; do
     [[ "$through" == "$direct" ]] || problems+="waydroid $cmd differs through the wrapper; "
 done
 since="$(date '+%Y-%m-%d %H:%M:%S')"
-in_user_manager waydroid app launch com.android.settings
+in_user_manager waydroid app launch com.android.settings </dev/null >>"$logs/launches.log" 2>&1
 sleep 10
 [[ "$(configure_starts "$since")" == 0 ]] || problems+="a launch with a session running ran $CONFIGURE; "
 [[ -z "$problems" ]] && ok launch-hands-over || fail launch-hands-over "$problems"
@@ -796,7 +822,7 @@ sleep 10
 # Android's own interface, from a stopped session, the configuration outdated
 stop_session
 since="$(date '+%Y-%m-%d %H:%M:%S')"
-in_user_manager waydroid show-full-ui
+in_user_manager waydroid show-full-ui </dev/null >>"$logs/launches.log" 2>&1
 problems=""
 for _ in $(seq 100); do
     [[ "$(as_user timeout 10 waydroid prop get waydroid.active_apps 2>/dev/null)" == Waydroid ]] && break
@@ -812,7 +838,7 @@ status="$(as_user "$CONTROL" config-status 2>&1)"
 # the configuration current: a launch applies nothing
 stop_session
 since="$(date '+%Y-%m-%d %H:%M:%S')"
-in_user_manager waydroid app launch com.android.settings
+in_user_manager waydroid app launch com.android.settings </dev/null >>"$logs/launches.log" 2>&1
 problems=""
 wait_focus com.android.settings 300 || problems+="Settings never in focus inside Android ($(focus_in_android)); "
 [[ "$(configure_starts "$since")" == 0 ]] || problems+="$CONFIGURE ran with the configuration current; "
@@ -820,8 +846,7 @@ wait_focus com.android.settings 300 || problems+="Settings never in focus inside
 
 # the session ending before Android has booted: the launch gives up with 5
 stop_session
-in_user_manager_wait() { systemd-run --user -M "${user}@" --collect --quiet --wait --pipe -- "$@" </dev/null; }
-in_user_manager_wait waydroid app launch com.android.settings >"$logs/launch-ended.log" 2>&1 &
+in_user_manager waydroid app launch com.android.settings </dev/null >"$logs/launch-ended.log" 2>&1 &
 waiter=$!
 for _ in $(seq 100); do session_running && break; sleep 0.3; done
 as_user waydroid session stop >/dev/null 2>&1
@@ -837,7 +862,7 @@ stop_session
 # the configuration that cannot be applied: a warning, and Android all the same
 echo stale > "$CONFIG_DIGEST"
 systemctl mask --runtime "$CONFIGURE" >/dev/null 2>&1
-in_user_manager_wait waydroid app launch com.android.settings >"$logs/launch-unconfigured.log" 2>&1; rc=$?
+in_user_manager waydroid app launch com.android.settings </dev/null >"$logs/launch-unconfigured.log" 2>&1; rc=$?
 problems=""
 [[ "$rc" -eq 0 ]] || problems+="exit $rc; "
 grep -q "configuration could not be applied" "$logs/launch-unconfigured.log" || problems+="no warning; "
@@ -922,6 +947,7 @@ status="$(as_user "$CONTROL" config-status 2>&1)"
 # --- 12. install again, as the Image Manager does -----------------------------
 logged install "$CONTROL" install; rc=$?
 [[ "$rc" -eq 0 ]] && ok reinstall || fail reinstall "exit $rc: $(tail_of install)"
+software_rendering_for_this_machine "-again"
 check_installed "-again"
 
 # --- 13. nothing failed along the way ------------------------------------------

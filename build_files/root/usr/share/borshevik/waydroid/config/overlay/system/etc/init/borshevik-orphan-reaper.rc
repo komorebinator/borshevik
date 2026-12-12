@@ -1,0 +1,8 @@
+# Not oneshot: should logcat end, init starts the reaper again.
+service borshevik_orphan_reaper /system/bin/sh /system/etc/borshevik-orphan-reaper.sh
+    user root
+    group root
+    disabled
+
+on property:sys.boot_completed=1
+    start borshevik_orphan_reaper

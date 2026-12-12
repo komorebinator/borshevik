@@ -60,9 +60,9 @@ for f in *.toml; do
 done
 
 echo "desktop entries"
-for f in build_files/root/usr/share/applications/*.desktop build_files/root/usr/share/borshevik/*/*.desktop; do
+while IFS= read -r f; do
     if out="$(desktop-file-validate "$f" 2>&1)" && [[ -z "$out" ]]; then pass "$f"; else fail "$f: $out"; fi
-done
+done < <(find build_files/root/usr/share/applications build_files/root/usr/share/borshevik -name '*.desktop' | sort)
 
 # The rule for user units (@Services#guidelines): the GNOME session pulls them in, and none pulls
 # a session target in — one that does brings graphical-session.target up before GNOME, and

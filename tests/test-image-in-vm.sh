@@ -313,6 +313,8 @@ print(b.get("container-image-reference-digest", ""), b.get("container-image-refe
             || die "rebase failed; see $dir/rebase.log"
     fi
 
+    # tester's settings are written with no D-Bus, by this helper, here and in prepare steps
+    guest_once "cat > /var/tmp/borshevik-user-dconf.sh" <"$repo_root/tests/user-dconf.sh"
     # tester is logged in by GDM itself, with GDM held back 70 s after boot: a user's first
     # login, late enough that the user manager's boot-relative timers fire at once
     guest 'set -e
@@ -323,9 +325,11 @@ print(b.get("container-image-reference-digest", ""), b.get("container-image-refe
         runuser -u tester -- mkdir -p "$home/.local/state/borshevik"
         runuser -u tester -- touch "$home/.local/state/borshevik/app-manager-first-run.done"
         # the screen stays on and unlocked, so every screenshot shows the desktop
-        runuser -u tester -- env -u XDG_RUNTIME_DIR HOME="$home" dbus-run-session -- sh -c "
-            gsettings set org.gnome.desktop.session idle-delay 0
-            gsettings set org.gnome.desktop.screensaver lock-enabled false" >/dev/null 2>&1 || true
+        bash /var/tmp/borshevik-user-dconf.sh tester "[org/gnome/desktop/session]
+idle-delay=uint32 0
+
+[org/gnome/desktop/screensaver]
+lock-enabled=false"
         conf=/etc/gdm/custom.conf
         touch "$conf"
         grep -q "^\[daemon\]" "$conf" || printf "[daemon]\n" >>"$conf"

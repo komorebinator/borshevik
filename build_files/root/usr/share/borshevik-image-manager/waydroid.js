@@ -12,7 +12,7 @@ export const UPDATE_TIMER = 'borshevik-waydroid-update.timer';
 const STAMP = '/var/lib/borshevik/waydroid-installed';
 const BUSY = '/run/borshevik/waydroid-busy';
 const WAYDROID_CFG = '/var/lib/waydroid/waydroid.cfg';
-const CONFIG = '/usr/share/borshevik/waydroid/config.json';
+const CONFIG = '/usr/share/borshevik/waydroid/config/config.json';
 
 function _readText(path) {
   try {

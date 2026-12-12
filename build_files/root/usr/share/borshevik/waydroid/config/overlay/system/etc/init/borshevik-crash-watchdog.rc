@@ -1,0 +1,13 @@
+service borshevik_crash_watchdog /system/bin/sh /system/etc/borshevik-crash-watchdog.sh
+    user root
+    group root
+    oneshot
+    disabled
+
+# A half-restart can stall in stopping, init failing to kill zygote's group in
+# the container, before it ever reaches restarting.
+on property:init.svc.zygote=stopping
+    start borshevik_crash_watchdog
+
+on property:init.svc.zygote=restarting
+    start borshevik_crash_watchdog

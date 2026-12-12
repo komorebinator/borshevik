@@ -46,21 +46,26 @@ WAYDROID_DIR=/var/lib/waydroid
 WAYDROID_CFG="${WAYDROID_DIR}/waydroid.cfg"
 WAYDROID_SCRIPT_DIR=/usr/lib/borshevik/waydroid_script
 SHARE=/usr/share/borshevik/waydroid
-CONFIG="${SHARE}/config.json"
-ANDROID_ENTRY_SRC="${SHARE}/borshevik-android.desktop"
+# Everything Borshevik puts into Android: a change to any file here makes the
+# configuration outdated (config_digest), a change anywhere else does not.
+CONFIG_DIR="${SHARE}/config"
+CONFIG="${CONFIG_DIR}/config.json"
+# Copied unchanged into Waydroid's system overlay, Android's /system.
+OVERLAY_SRC="${CONFIG_DIR}/overlay/system"
+ANDROID_ENTRY_SRC="${CONFIG_DIR}/borshevik-android.desktop"
 ANDROID_ENTRY_DEST=/usr/local/share/applications/borshevik-android.desktop
 # Android's own list of its apps, where they are updated and uninstalled.
-APPS_ENTRY_SRC="${SHARE}/borshevik-android-apps.desktop"
+APPS_ENTRY_SRC="${CONFIG_DIR}/borshevik-android-apps.desktop"
 APPS_ENTRY_DEST=/usr/local/share/applications/borshevik-android-apps.desktop
 # What opens an APK while Android is installed: the installer's entry, and the
 # one line of /usr/local's mimeapps.list that makes it the default over
 # /usr/share's archive manager.
-APK_ENTRY_SRC="${SHARE}/borshevik-apk-install.desktop"
+APK_ENTRY_SRC="${CONFIG_DIR}/borshevik-apk-install.desktop"
 APK_ENTRY_DEST=/usr/local/share/applications/borshevik-apk-install.desktop
 MIMEAPPS_DEST=/usr/local/share/applications/mimeapps.list
 # What opens a market:// link while Android is installed, by its line in the
 # same mimeapps.list; the package's own handler has no MimeType in the image.
-MARKET_ENTRY_SRC="${SHARE}/borshevik-android-market.desktop"
+MARKET_ENTRY_SRC="${CONFIG_DIR}/borshevik-android-market.desktop"
 MARKET_ENTRY_DEST=/usr/local/share/applications/borshevik-android-market.desktop
 APK_MIME=application/vnd.android.package-archive
 UPDATE_TIMER=borshevik-waydroid-update.timer
@@ -111,39 +116,36 @@ require_root() {
     fi
 }
 
-# `software` when no GPU render node belongs to a driver Android can render on:
-# every one is the NVIDIA driver's - Waydroid gets no acceleration from the
-# proprietary driver - or virtio's - in a virtual machine without 3D, Android's
-# hardware rendering crashes SurfaceFlinger in a loop and it never boots. A
-# hybrid laptop has another render node beside NVIDIA's, which Waydroid takes,
-# so it is `hardware`. Every virtio GPU counts as unable, virgl 3D included:
-# slower there, but it works; telling them apart is left for later.
+# How Waydroid will render Android here, by its own rule (tools/helpers/gpu.py,
+# `unsupported = ["nvidia"]`): `hardware` when a GPU render node belongs to a
+# driver other than the proprietary NVIDIA one, which Waydroid then renders on
+# through Mesa, `software` otherwise. Changes nothing: Waydroid chooses itself,
+# at init and upgrade. A hybrid laptop has another render node beside NVIDIA's,
+# so it is `hardware`.
 cmd_rendering() {
-    local node driver found=0
+    local node driver
     for node in /sys/class/drm/renderD*; do
         [[ -e "$node/device/driver" ]] || continue
-        found=1
         driver="$(basename "$(readlink -f "$node/device/driver")")"
-        case "$driver" in
-            nvidia|virtio-pci|virtio_gpu) ;;
-            *) echo hardware; return ;;
-        esac
+        if [[ "$driver" != nvidia ]]; then
+            echo hardware
+            return
+        fi
     done
-    if [[ $found -eq 1 ]]; then echo software; else echo hardware; fi
+    echo software
 }
 
-# The configuration the booted release brings, as one SHA-256: config.json
-# without its images - they need a download, which upgrade makes - this
-# script, the files under $SHARE it copies or writes from, the running kernel's
-# release (keylayouts depend on its configuration) and the rendering answer.
+# The configuration the booted release brings, as one SHA-256 of the config
+# directory: every file by its path there and its contents, config.json without
+# its images - they need a download, which upgrade makes. Listed from inside the
+# directory, so the paths are the directory's own and the caller's working
+# directory, which may be one they cannot enter, plays no part.
 config_digest() {
-    {
-        python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c.pop("images", None); print(json.dumps(c, sort_keys=True))' "$CONFIG"
-        sha256sum "$(readlink -f "${BASH_SOURCE[0]}")"
-        find "$SHARE" -type f ! -path "$CONFIG" -print0 | sort -z | xargs -0 -r sha256sum
-        uname -r
-        cmd_rendering
-    } | sha256sum | cut -d' ' -f1
+    (
+        cd "$CONFIG_DIR"
+        python3 -c 'import json; c = json.load(open("config.json")); c.pop("images", None); print(json.dumps(c, sort_keys=True))'
+        find . -type f ! -path ./config.json -print0 | sort -z | xargs -0 -r sha256sum
+    ) | sha256sum | cut -d' ' -f1
 }
 
 # Records the configuration just applied, after everything else was written.
@@ -227,19 +229,13 @@ firewall_trust() { # add | remove
     fi
 }
 
-# Writes config.json's properties into waydroid.cfg's [properties], adding
-# its software_rendering ones when this machine renders in software and
-# taking them out when it does not; Waydroid builds waydroid.prop from them
-# at its next upgrade. Other properties there (the translation layer's) stay.
+# Writes config.json's properties into waydroid.cfg's [properties]; Waydroid
+# builds waydroid.prop from them at its next upgrade. Other properties there
+# (the translation layer's) stay.
 apply_settings() {
-    local rendering
-    rendering="$(cmd_rendering)"
-    if [[ "$rendering" == "software" ]]; then
-        step "No GPU here Android can render on: switching it to software rendering"
-    fi
-    python3 - "$WAYDROID_CFG" "$CONFIG" "$rendering" <<'EOF'
+    python3 - "$WAYDROID_CFG" "$CONFIG" <<'EOF'
 import configparser, json, sys
-path, config_path, rendering = sys.argv[1:4]
+path, config_path = sys.argv[1:3]
 settings = json.load(open(config_path))
 cfg = configparser.ConfigParser()
 cfg.optionxform = str
@@ -249,11 +245,6 @@ if not cfg.has_section("properties"):
 props = cfg["properties"]
 for key, value in settings["properties"].items():
     props[key] = value
-for key, value in settings["software_rendering"].items():
-    if rendering == "software":
-        props[key] = value
-    else:
-        props.pop(key, None)
 with open(path, "w") as f:
     cfg.write(f)
 EOF
@@ -310,23 +301,24 @@ with open(path, "w") as f:
 EOF
 }
 
-# Applies config.json's android_settings inside Android once, on its first
-# boot: its settings live in user data that exists only after one. An init
-# service in the system overlay runs a script that puts each setting unless
-# persist.borshevik.defaults says it already did, so a setting the user
-# changes later stays changed.
-write_first_boot() {
-    mkdir -p "${OVERLAY_SYSTEM}/etc/init"
-    cat > "${OVERLAY_SYSTEM}/etc/init/borshevik.rc" <<'EOF'
-service borshevik_defaults /system/bin/sh /system/etc/borshevik-defaults.sh
-    user root
-    group root
-    oneshot
-    disabled
+# The files of the config directory's overlay/system, copied unchanged into
+# Waydroid's system overlay, which Android sees as part of /system: the init
+# services and scripts of first-boot, theme, google-watch, crash-watchdog and
+# orphan-reaper (@WaydroidApp#components#control in spec/).
+write_overlay_files() {
+    local f
+    while IFS= read -r -d '' f; do
+        install -D -m 0644 "${OVERLAY_SRC}/${f}" "${OVERLAY_SYSTEM}/${f}"
+    done < <(cd "$OVERLAY_SRC" && find . -type f -printf '%P\0')
+}
 
-on property:sys.boot_completed=1
-    start borshevik_defaults
-EOF
+# Applies config.json's android_settings inside Android once, on its first
+# boot: its settings live in user data that exists only after one. The init
+# service write_overlay_files puts in place runs this script, which puts each
+# setting unless persist.borshevik.defaults says it already did, so a setting
+# the user changes later stays changed.
+write_first_boot() {
+    mkdir -p "${OVERLAY_SYSTEM}/etc"
     python3 - "$CONFIG" > "${OVERLAY_SYSTEM}/etc/borshevik-defaults.sh" <<'EOF'
 import json, shlex, sys
 settings = json.load(open(sys.argv[1])).get("android_settings", {})
@@ -338,198 +330,7 @@ for namespace, values in settings.items():
         print(f"settings put {shlex.quote(namespace)} {shlex.quote(key)} {shlex.quote(str(value))}")
 print("setprop persist.borshevik.defaults 1")
 EOF
-    chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik.rc" "${OVERLAY_SYSTEM}/etc/borshevik-defaults.sh"
-}
-
-# Android's colours, as theme-sync hands them over: persist.borshevik.theme,
-# `<rrggbb> <dark|light>`, applied by an init service once Android has booted
-# and whenever the property changes. The colour becomes Android's Material You
-# seed (theme_customization_overlay_packages), the mode its dark theme.
-write_theme() {
-    mkdir -p "${OVERLAY_SYSTEM}/etc/init"
-    cat > "${OVERLAY_SYSTEM}/etc/init/borshevik-theme.rc" <<'EOF'
-service borshevik_theme /system/bin/sh /system/etc/borshevik-theme.sh
-    user root
-    group root
-    oneshot
-    disabled
-
-on property:sys.boot_completed=1
-    start borshevik_theme
-
-on property:persist.borshevik.theme=*
-    restart borshevik_theme
-EOF
-    cat > "${OVERLAY_SYSTEM}/etc/borshevik-theme.sh" <<'EOF'
-#!/system/bin/sh
-# Written by borshevik-waydroid: Android's colours follow GNOME's.
-# A persistent property is loaded before Android's settings can be written;
-# the boot trigger applies it once they can.
-[ "$(getprop sys.boot_completed)" = 1 ] || exit 0
-set -- $(getprop persist.borshevik.theme)
-color="$1" mode="$2"
-case "$color" in
-    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
-    *) exit 0 ;;
-esac
-want="{\"android.theme.customization.system_palette\":\"$color\",\"android.theme.customization.accent_color\":\"$color\",\"android.theme.customization.color_source\":\"preset\",\"android.theme.customization.theme_style\":\"VIBRANT\"}"
-[ "$(settings get secure theme_customization_overlay_packages)" = "$want" ] ||
-    settings put secure theme_customization_overlay_packages "$want"
-case "$mode" in
-    dark) cmd uimode night yes ;;
-    light) cmd uimode night no ;;
-esac
-EOF
-    chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik-theme.rc" "${OVERLAY_SYSTEM}/etc/borshevik-theme.sh"
-}
-
-# Notes once, inside Android, that it has signed in to Google: a flag in its
-# /data, which the user's ~/.local/share/waydroid/data is and anyone may pass
-# through, so the Image Manager reads it for any user without a password or a
-# running Android. Looks when Android has booted and then once an hour until it
-# has seen a Google account, then never again.
-write_google_watch() {
-    mkdir -p "${OVERLAY_SYSTEM}/etc/init"
-    cat > "${OVERLAY_SYSTEM}/etc/init/borshevik-google.rc" <<'EOF'
-service borshevik_google /system/bin/sh /system/etc/borshevik-google.sh
-    user root
-    group root
-    oneshot
-    disabled
-
-on property:sys.boot_completed=1
-    start borshevik_google
-EOF
-    cat > "${OVERLAY_SYSTEM}/etc/borshevik-google.sh" <<'EOF'
-#!/system/bin/sh
-# Written by borshevik-waydroid: notes once that Android has signed in to Google.
-flag=/data/borshevik/google-signed-in
-[ -e "$flag" ] && exit 0
-# An account is listed as `Account {name=…, type=com.google}`; the bare type
-# also appears for Google's account authenticator, which is there signed in or not.
-until dumpsys account 2>/dev/null | grep -q 'Account {name=.*, type=com\.google}'; do
-    sleep 3600
-done
-mkdir -p "${flag%/*}"
-chmod 0755 "${flag%/*}"
-: > "$flag"
-chmod 0644 "$flag"
-EOF
-    chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik-google.rc" "${OVERLAY_SYSTEM}/etc/borshevik-google.sh"
-}
-
-# Turns Android's half-restart after a crash into a restart of the whole
-# container. When system_server dies, Android restarts zygote inside the
-# running container, and in Waydroid that comes back without display, input
-# or network (waydroid/waydroid#432); a fresh container brings all three back.
-# An init service asks the host's hardware service to restart the container
-# whenever zygote is stopped or restarted outside a shutdown, at most three
-# times in ten minutes, so a crash at every boot cannot loop.
-write_crash_watchdog() {
-    mkdir -p "${OVERLAY_SYSTEM}/etc/init"
-    cat > "${OVERLAY_SYSTEM}/etc/init/borshevik-crash-watchdog.rc" <<'EOF'
-service borshevik_crash_watchdog /system/bin/sh /system/etc/borshevik-crash-watchdog.sh
-    user root
-    group root
-    oneshot
-    disabled
-
-# A half-restart can stall in stopping, init failing to kill zygote's group in
-# the container, before it ever reaches restarting.
-on property:init.svc.zygote=stopping
-    start borshevik_crash_watchdog
-
-on property:init.svc.zygote=restarting
-    start borshevik_crash_watchdog
-EOF
-    cat > "${OVERLAY_SYSTEM}/etc/borshevik-crash-watchdog.sh" <<'EOF'
-#!/system/bin/sh
-# Written by borshevik-waydroid: zygote stopped or restarting means Android is
-# coming back half-restarted; ask Waydroid to restart the whole container instead.
-# An orderly shutdown or reboot stops zygote too, and is Android's to finish.
-[ -n "$(getprop sys.powerctl)" ] && exit 0
-record=/data/borshevik/crash-restarts
-now=$(date +%s)
-recent=
-count=0
-last=0
-if [ -f "$record" ]; then
-    while read -r t; do
-        case "$t" in ''|*[!0-9]*) continue ;; esac
-        [ $((now - t)) -lt 600 ] || continue
-        recent="$recent$t
-"
-        count=$((count + 1))
-        last=$t
-    done < "$record"
-fi
-# One crash passes through stopping and restarting both: answer it once.
-[ $((now - last)) -lt 60 ] && exit 0
-if [ "$count" -ge 3 ]; then
-    log -p w -t borshevik "zygote went down outside a shutdown; not restarting the container: three restarts in ten minutes"
-    exit 0
-fi
-mkdir -p "${record%/*}"
-chmod 0755 "${record%/*}"
-printf '%s%s\n' "$recent" "$now" > "$record"
-chmod 0644 "$record"
-log -p w -t borshevik "zygote went down outside a shutdown; asking Waydroid to restart the container"
-# The reboot transaction: the host runs lxc-stop and lxc-start, this script with it.
-service call waydroidhardware 4 > /dev/null
-EOF
-    chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik-crash-watchdog.rc" "${OVERLAY_SYSTEM}/etc/borshevik-crash-watchdog.sh"
-}
-
-# Kills what an app left behind once it died. Android hears of an app's death
-# only from its binder, which tells it once the last descriptor is closed, so
-# a child the app forked keeps the dead app "running" and every new launch of
-# it hangs (#105). Zygote logs `Process <pid> exited …` for every app process
-# it reaps; when that process's cgroup, uid_<uid>/pid_<pid>, is an app's and
-# still holds processes, they are such children, and its cgroup.kill ends
-# them. Asleep on the log between deaths. Needs write_lxc_config's writable
-# cgroups, without which apps have none and nothing is found.
-write_orphan_reaper() {
-    mkdir -p "${OVERLAY_SYSTEM}/etc/init"
-    cat > "${OVERLAY_SYSTEM}/etc/init/borshevik-orphan-reaper.rc" <<'EOF'
-# Not oneshot: should logcat end, init starts the reaper again.
-service borshevik_orphan_reaper /system/bin/sh /system/etc/borshevik-orphan-reaper.sh
-    user root
-    group root
-    disabled
-
-on property:sys.boot_completed=1
-    start borshevik_orphan_reaper
-EOF
-    cat > "${OVERLAY_SYSTEM}/etc/borshevik-orphan-reaper.sh" <<'EOF'
-#!/system/bin/sh
-# Written by borshevik-waydroid: kills what an app left behind once it died.
-cgroups=/sys/fs/cgroup
-logcat -b main -s Zygote:I -T 1 -v brief | while read -r line; do
-    case "$line" in
-        *"Process "*" exited "*) ;;
-        *) continue ;;
-    esac
-    pid=${line#*Process }
-    pid=${pid%% *}
-    case "$pid" in ''|*[!0-9]*) continue ;; esac
-    for group in "$cgroups"/uid_*/pid_"$pid"; do
-        [ -f "$group/cgroup.kill" ] || continue
-        uid=${group#"$cgroups"/uid_}
-        uid=${uid%%/*}
-        # Apps only: init's services have cgroups too, and init minds them.
-        case "$uid" in ''|*[!0-9]*) continue ;; esac
-        [ "$uid" -ge 10000 ] || continue
-        procs=$(cat "$group/cgroup.procs" 2>/dev/null)
-        [ -n "$procs" ] || continue
-        # A process of this pid still in it is alive: not the one that died.
-        echo "$procs" | grep -qx "$pid" && continue
-        count=$(echo "$procs" | wc -l)
-        echo 1 > "$group/cgroup.kill"
-        log -p w -t borshevik "app process $pid (uid $uid) died leaving $count process(es) of its own; killed them"
-    done
-done
-EOF
-    chmod 0644 "${OVERLAY_SYSTEM}/etc/init/borshevik-orphan-reaper.rc" "${OVERLAY_SYSTEM}/etc/borshevik-orphan-reaper.sh"
+    chmod 0644 "${OVERLAY_SYSTEM}/etc/borshevik-defaults.sh"
 }
 
 # config.json's lxc lines in the container's LXC configuration, each in place
@@ -772,11 +573,8 @@ cmd_install() {
     local version
     version="$(android_version)"
     install_addons "$version"
+    write_overlay_files
     write_first_boot
-    write_theme
-    write_google_watch
-    write_crash_watchdog
-    write_orphan_reaper
     write_keylayouts
     write_distrusted_cas
 
@@ -823,11 +621,8 @@ cmd_upgrade() {
     vendor="$(vendor_ota)"
     write_channel "$system" "$vendor"
     follow_channel "$system" "$vendor"
+    write_overlay_files
     write_first_boot
-    write_theme
-    write_google_watch
-    write_crash_watchdog
-    write_orphan_reaper
     apply_settings
     install_entries
     waydroid upgrade
@@ -877,11 +672,8 @@ cmd_configure() {
     fi
 
     step "Applying Android's configuration"
+    write_overlay_files
     write_first_boot
-    write_theme
-    write_google_watch
-    write_crash_watchdog
-    write_orphan_reaper
     write_keylayouts
     write_distrusted_cas
     apply_settings
