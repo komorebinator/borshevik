@@ -33,15 +33,15 @@ export function isInstalled() {
 }
 
 // What the busy file says, read once: the operation borshevik-waydroid is
-// running right now — 'install', 'upgrade' or 'remove' — or null; and the one it
+// running right now — 'install', 'upgrade', 'configure' or 'remove' — or null; and the one it
 // last finished since boot, with when, as one string ('install 1791…') that
 // changes with every operation, or null when none has run. The file holds
 // `<operation> <pid>` while one runs and `done <operation> <time>` once one has
 // ended; a pid no longer alive means one that crashed, not one still running.
 export function operations() {
   const text = (_readText(BUSY) ?? '').trim();
-  const running = text.match(/^(install|upgrade|remove) (\d+)$/);
-  const done = text.match(/^done (install|upgrade|remove) (\d+)$/);
+  const running = text.match(/^(install|upgrade|configure|remove) (\d+)$/);
+  const done = text.match(/^done (install|upgrade|configure|remove) (\d+)$/);
   return {
     busy: running && GLib.file_test(`/proc/${running[2]}`, GLib.FileTest.EXISTS) ? running[1] : null,
     last: done ? `${done[1]} ${done[2]}` : null
@@ -96,10 +96,22 @@ function _approvedImages() {
   return images;
 }
 
+// Whether the configuration the booted Borshevik brings is not the one applied,
+// as borshevik-waydroid config-status answers it to any user.
+async function _configOutdated() {
+  const res = await runCommandCapture([CONTROL, 'config-status']);
+  const answer = (res.stdout || '').trim();
+  if (!res.success || !['current', 'outdated', 'not-installed'].includes(answer))
+    throw new Error(`config-status: ${(res.stderr || '').trim() || 'no answer'}`);
+  return answer === 'outdated';
+}
+
 // Compares the installed images with the pair this Borshevik approves, read
 // from config.json rather than through waydroid.cfg, which on a machine
 // installed earlier may still name another channel. An image differing either
-// way needs updating — the same test borshevik-waydroid upgrade acts on.
+// way needs updating — the same test borshevik-waydroid upgrade acts on — and
+// so does an outdated configuration, which the same upgrade applies with no
+// download when the images are the approved ones.
 export async function checkForUpdate(image) {
   const approved = _approvedImages();
   let available = false;
@@ -114,7 +126,13 @@ export async function checkForUpdate(image) {
       bytes += Number(entry.size) || 0;
     }
   }
-  return { available, downloadSize: available && bytes ? GLib.format_size(bytes) : null };
+  const configOutdated = await _configOutdated();
+  return {
+    available: available || configOutdated,
+    images: available,
+    configOutdated,
+    downloadSize: available && bytes ? GLib.format_size(bytes) : null
+  };
 }
 
 // Where this Android stands with Google, read by borshevik-waydroid under

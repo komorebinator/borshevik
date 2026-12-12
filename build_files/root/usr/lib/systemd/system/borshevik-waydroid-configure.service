@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply Android's (Waydroid's) configuration
+Documentation=https://github.com/komorebinator/borshevik
+ConditionPathExists=/var/lib/borshevik/waydroid-installed
+
+[Service]
+Type=oneshot
+# Started by the launch wrapper before Android starts, when the configuration
+# the booted release brings is not the one applied; enabled by nothing.
+ExecStart=/usr/libexec/borshevik/borshevik-waydroid configure
+# 4: another Android operation (an install, an upgrade, a removal) is running.
+SuccessExitStatus=4

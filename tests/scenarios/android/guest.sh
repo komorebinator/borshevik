@@ -28,6 +28,11 @@ TIMER=borshevik-waydroid-update.timer
 SERVICE=borshevik-waydroid-update.service
 CONTAINER=waydroid-container.service
 CONFIG=/usr/share/borshevik/waydroid/config.json
+# launch: the wrapper `waydroid` on PATH is, the unit it applies the
+# configuration through, and where control records the configuration applied
+LAUNCH=/usr/libexec/borshevik/borshevik-waydroid-launch
+CONFIGURE=borshevik-waydroid-configure.service
+CONFIG_DIGEST=/var/lib/borshevik/waydroid-config
 CHANNEL=file:///var/lib/borshevik/waydroid-ota
 BUSY=/run/borshevik/waydroid-busy
 logs=/var/tmp/scenario-android
@@ -227,6 +232,12 @@ for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v
 
     grep -qE '^done (install|upgrade) [0-9]+$' "$BUSY" && ok "not-busy$s" \
         || fail "not-busy$s" "$BUSY holds '$(cat "$BUSY")', not the record of an ended operation"
+
+    local status
+    status="$(as_user "$CONTROL" config-status 2>&1)"
+    [[ "$status" == current ]] && ok "config-current$s" || fail "config-current$s" "config-status answers '$status'"
+    [[ "$(readlink /usr/local/bin/waydroid)" == "$LAUNCH" ]] && ok "launch-link$s" \
+        || fail "launch-link$s" "/usr/local/bin/waydroid is '$(readlink /usr/local/bin/waydroid)', not a link to $LAUNCH"
 }
 
 # What remove's system part takes away, and a failed install too: prints what
@@ -234,6 +245,7 @@ for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v
 system_part_gone() {
     local problems="" market_default
     [[ -e "$STAMP" ]] && problems+="stamp left; "
+    [[ -e "$CONFIG_DIGEST" ]] && problems+="$CONFIG_DIGEST left; "
     [[ -e /var/lib/waydroid ]] && problems+="/var/lib/waydroid left; "
     [[ -e /var/lib/borshevik/waydroid-ota ]] && problems+="/var/lib/borshevik/waydroid-ota left; "
     [[ -e "$ENTRY" || -e "$APPS_ENTRY" ]] && problems+="an Android entry left; "
@@ -314,6 +326,24 @@ fi
 rendering="$(as_user "$CONTROL" rendering 2>&1)"
 [[ "$rendering" == hardware || "$rendering" == software ]] && ok "rendering ($rendering, as $user)" \
     || fail rendering "answered '$rendering'"
+
+status="$(as_user "$CONTROL" config-status 2>&1)"
+[[ "$status" == not-installed ]] && ok config-not-installed || fail config-not-installed "config-status answers '$status'"
+
+# the launch wrapper is `waydroid` on PATH from the first boot, and without
+# Android only hands commands over
+problems=""
+[[ "$(readlink /usr/local/bin/waydroid)" == "$LAUNCH" ]] || problems+="/usr/local/bin/waydroid is '$(readlink /usr/local/bin/waydroid)'; "
+[[ "$(as_user bash -c 'command -v waydroid')" == /usr/local/bin/waydroid ]] || problems+="$user finds '$(as_user bash -c 'command -v waydroid')' on PATH; "
+through="$(as_user waydroid status 2>&1; echo "exit $?")"
+direct="$(as_user /usr/bin/waydroid status 2>&1; echo "exit $?")"
+[[ "$through" == "$direct" ]] || problems+="waydroid status through the wrapper gave '$through', directly '$direct'; "
+[[ -z "$problems" ]] && ok launch-without-android || fail launch-without-android "$problems"
+
+# the busy file's directory is there from boot, before any operation, for the
+# indicator to watch the file in
+[[ -d /run/borshevik && ! -e /run/borshevik/waydroid-busy ]] && ok busy-directory-at-boot \
+    || fail busy-directory-at-boot "$(ls -la /run/borshevik 2>&1)"
 
 # --- 2. the dispatcher refuses what is not in its table ---------------------
 out="$("$MODULES" prepare bogus 2>&1)"; rc=$?
@@ -686,7 +716,141 @@ else
     fail update-service "start exit $rc, Result=$result"
 fi
 
-# --- 9. upgrade ------------------------------------------------------------------
+# --- 9. launch: out of sight, applying the configuration on the way ----------
+# Every command runs in tester's user manager, as the apps GNOME launches do,
+# where polkit judges it by tester's graphical session, and finds `waydroid` on
+# PATH as the wrapper.
+in_user_manager() { systemd-run --user -M "${user}@" --collect --quiet -- "$@"; }
+stop_session() {
+    as_user waydroid session stop >/dev/null 2>&1
+    for _ in $(seq 20); do session_running || break; sleep 3; done
+    sleep 5
+}
+focus_in_android() { waydroid shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus; }
+wait_focus() { # package, seconds
+    for _ in $(seq $(($2 / 3))); do
+        [[ "$(focus_in_android)" == *"$1"* ]] && return 0
+        sleep 3
+    done
+    return 1
+}
+configure_starts() { # since: how many times the configure unit ran
+    journalctl -u "$CONFIGURE" --since "$1" -o cat 2>/dev/null | grep -c '^Starting'
+}
+datetimes() { grep -E '^(system|vendor)_datetime' /var/lib/waydroid/waydroid.cfg; }
+background_start() { as_user timeout 10 waydroid prop get waydroid.background_start 2>/dev/null; }
+
+stop_session
+# the configuration outdated, on a metered connection
+con="$(nmcli -t -f NAME,DEVICE connection show --active | grep -v ':lo$' | head -n1)"
+device="${con##*:}"; con="${con%:*}"
+metered_before="$(nmcli -g connection.metered connection show "$con" 2>/dev/null)"
+nmcli device modify "$device" connection.metered yes >/dev/null 2>&1
+sleep 3
+metered="$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+    org.freedesktop.NetworkManager Metered 2>/dev/null | cut -c 3-)"
+echo stale > "$CONFIG_DIGEST"
+times_before="$(datetimes)"
+since="$(date '+%Y-%m-%d %H:%M:%S')"
+in_user_manager waydroid app launch com.android.settings
+in_user_manager waydroid app launch com.android.settings
+problems=""
+wait_focus com.android.settings 300 || problems+="Settings never in focus inside Android ($(focus_in_android)); "
+starts="$(configure_starts "$since")"
+[[ "$starts" == 1 ]] || problems+="$CONFIGURE ran $starts times, not once; "
+[[ "$(systemctl show "$CONFIGURE" -p Result --value)" == success ]] || problems+="$CONFIGURE ended $(systemctl show "$CONFIGURE" -p Result --value); "
+status="$(as_user "$CONTROL" config-status 2>&1)"
+[[ "$status" == current ]] || problems+="config-status answers '$status'; "
+sessions="$(pgrep -u "$user" -fc 'waydroid session start')"
+[[ "$sessions" == 1 ]] || problems+="$sessions session processes; "
+[[ "$(background_start)" == true ]] || problems+="waydroid.background_start is '$(background_start)'; "
+[[ "$(datetimes)" == "$times_before" ]] || problems+="the images' datetimes changed; "
+[[ "$metered" == 1 || "$metered" == 3 ]] || problems+="the connection did not become metered (Metered=$metered); "
+[[ -z "$problems" ]] && ok "launch-from-grid (configured once, Metered=$metered)" || fail launch-from-grid "$problems"
+
+# with Android running, configure changes nothing and restarts nothing
+echo stale > "$CONFIG_DIGEST"
+lxc_before="$(pgrep -f 'lxc-start -P /var/lib/waydroid/lxc')"
+systemctl start "$CONFIGURE"; rc=$?
+status="$(as_user "$CONTROL" config-status 2>&1)"
+lxc_after="$(pgrep -f 'lxc-start -P /var/lib/waydroid/lxc')"
+if [[ "$rc" -eq 0 && "$status" == outdated && -n "$lxc_before" && "$lxc_after" == "$lxc_before" ]]; then
+    ok configure-while-running
+else
+    fail configure-while-running "start exit $rc, config-status '$status', lxc-start $lxc_before then $lxc_after"
+fi
+
+# every other command, and these with a session running, are Waydroid's own
+problems=""
+for cmd in "status" "app list"; do
+    through="$(as_user waydroid $cmd 2>&1; echo "exit $?")"
+    direct="$(as_user /usr/bin/waydroid $cmd 2>&1; echo "exit $?")"
+    [[ "$through" == "$direct" ]] || problems+="waydroid $cmd differs through the wrapper; "
+done
+since="$(date '+%Y-%m-%d %H:%M:%S')"
+in_user_manager waydroid app launch com.android.settings
+sleep 10
+[[ "$(configure_starts "$since")" == 0 ]] || problems+="a launch with a session running ran $CONFIGURE; "
+[[ -z "$problems" ]] && ok launch-hands-over || fail launch-hands-over "$problems"
+
+# Android's own interface, from a stopped session, the configuration outdated
+stop_session
+since="$(date '+%Y-%m-%d %H:%M:%S')"
+in_user_manager waydroid show-full-ui
+problems=""
+for _ in $(seq 100); do
+    [[ "$(as_user timeout 10 waydroid prop get waydroid.active_apps 2>/dev/null)" == Waydroid ]] && break
+    sleep 3
+done
+[[ "$(as_user timeout 10 waydroid prop get waydroid.active_apps 2>/dev/null)" == Waydroid ]] || problems+="the full interface never shown; "
+[[ "$(background_start)" == true ]] || problems+="waydroid.background_start is '$(background_start)'; "
+[[ "$(configure_starts "$since")" == 1 ]] || problems+="$CONFIGURE ran $(configure_starts "$since") times, not once; "
+status="$(as_user "$CONTROL" config-status 2>&1)"
+[[ "$status" == current ]] || problems+="config-status answers '$status'; "
+[[ -z "$problems" ]] && ok launch-full-interface || fail launch-full-interface "$problems"
+
+# the configuration current: a launch applies nothing
+stop_session
+since="$(date '+%Y-%m-%d %H:%M:%S')"
+in_user_manager waydroid app launch com.android.settings
+problems=""
+wait_focus com.android.settings 300 || problems+="Settings never in focus inside Android ($(focus_in_android)); "
+[[ "$(configure_starts "$since")" == 0 ]] || problems+="$CONFIGURE ran with the configuration current; "
+[[ -z "$problems" ]] && ok launch-configuration-current || fail launch-configuration-current "$problems"
+
+# the session ending before Android has booted: the launch gives up with 5
+stop_session
+in_user_manager_wait() { systemd-run --user -M "${user}@" --collect --quiet --wait --pipe -- "$@" </dev/null; }
+in_user_manager_wait waydroid app launch com.android.settings >"$logs/launch-ended.log" 2>&1 &
+waiter=$!
+for _ in $(seq 100); do session_running && break; sleep 0.3; done
+as_user waydroid session stop >/dev/null 2>&1
+wait "$waiter"; rc=$?
+sleep 10
+if [[ "$rc" -eq 5 ]] && ! session_running; then
+    ok launch-session-ends-first
+else
+    fail launch-session-ends-first "exit $rc (expected 5), session $(session_running && echo running || echo stopped): $(tail_of launch-ended)"
+fi
+stop_session
+
+# the configuration that cannot be applied: a warning, and Android all the same
+echo stale > "$CONFIG_DIGEST"
+systemctl mask --runtime "$CONFIGURE" >/dev/null 2>&1
+in_user_manager_wait waydroid app launch com.android.settings >"$logs/launch-unconfigured.log" 2>&1; rc=$?
+problems=""
+[[ "$rc" -eq 0 ]] || problems+="exit $rc; "
+grep -q "configuration could not be applied" "$logs/launch-unconfigured.log" || problems+="no warning; "
+wait_focus com.android.settings 300 || problems+="Settings never in focus inside Android ($(focus_in_android)); "
+status="$(as_user "$CONTROL" config-status 2>&1)"
+[[ "$status" == outdated ]] || problems+="config-status answers '$status'; "
+[[ -z "$problems" ]] && ok launch-cannot-configure || fail launch-cannot-configure "$problems$(tail_of launch-unconfigured)"
+systemctl unmask --runtime "$CONFIGURE" >/dev/null 2>&1
+stop_session
+
+nmcli device modify "$device" connection.metered "${metered_before:-unknown}" >/dev/null 2>&1
+
+# --- 10. upgrade -----------------------------------------------------------------
 # refused while another operation holds the busy lock, having changed nothing
 # The scenario holds the lock itself, on a descriptor of its own that no
 # child keeps after it is closed - a background `flock ... sleep` would leave
@@ -694,7 +858,9 @@ fi
 cfg_before="$(sha256sum /var/lib/waydroid/waydroid.cfg)"
 exec 8<>"$BUSY"
 flock 8
+digest_before="$(cat "$CONFIG_DIGEST" 2>/dev/null)"
 logged upgrade-busy "$CONTROL" upgrade 8>&-; rc=$?
+logged configure-busy "$CONTROL" configure 8>&-; crc=$?
 flock -u 8
 exec 8>&-
 if [[ "$rc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" && -f "$STAMP" ]]; then
@@ -702,13 +868,33 @@ if [[ "$rc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_befo
 else
     fail upgrade-busy "exit $rc (expected 4), waydroid.cfg $([[ "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" ]] && echo unchanged || echo changed): $(tail_of upgrade-busy)"
 fi
+if [[ "$crc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" && "$(cat "$CONFIG_DIGEST" 2>/dev/null)" == "$digest_before" ]]; then
+    ok configure-busy
+else
+    fail configure-busy "exit $crc (expected 4), waydroid.cfg or the digest changed: $(tail_of configure-busy)"
+fi
+
+# the configuration outdated, the approved images in place: the Image Manager
+# offers Update for it alone, and the upgrade below applies it
+echo stale > "$CONFIG_DIGEST"
+res="$(gjs_as_user image-manager-config "
+import * as w from 'file:///usr/share/borshevik-image-manager/waydroid.js';
+async function main() {
+    return await w.checkForUpdate(w.readImage());
+}")"
+if [[ "$(json "$res" "d.get('available') is True and d.get('images') is False and d.get('configOutdated') is True and d.get('downloadSize') is None")" == True ]]; then
+    ok image-manager-config-outdated
+else
+    fail image-manager-config-outdated "${res:-no output} $(head -c 300 "$logs/image-manager-config.err")"
+fi
 
 logged upgrade "$CONTROL" upgrade; rc=$?
 version="$(cat "$STAMP" 2>/dev/null)"
-if [[ "$rc" -eq 0 && "$version" =~ ^(11|13)$ ]]; then
+status="$(as_user "$CONTROL" config-status 2>&1)"
+if [[ "$rc" -eq 0 && "$version" =~ ^(11|13)$ && "$status" == current ]]; then
     ok upgrade
 else
-    fail upgrade "exit $rc, stamp '$version': $(tail_of upgrade)"
+    fail upgrade "exit $rc, stamp '$version', config-status '$status': $(tail_of upgrade)"
 fi
 
 # as on a machine installed from another channel: a vendor build other than
@@ -723,20 +909,22 @@ else
     fail upgrade-to-approved "exit $rc, vendor_datetime '$recorded', approved $approved_vendor: $(tail_of upgrade-back)"
 fi
 
-# --- 10. remove as the Image Manager does, for tester ------------------------------
+# --- 11. remove as the Image Manager does, for tester ------------------------------
 logged remove env PKEXEC_UID="$uid" "$CONTROL" remove; rc=$?
 problems="$(system_part_gone)"
 [[ "$rc" -eq 0 ]] || problems+="exit $rc: $(tail_of remove); "
 [[ -e "$home/.local/share/waydroid" ]] && problems+="$user's ~/.local/share/waydroid left; "
 ls "$home"/.local/share/applications/waydroid.*.desktop >/dev/null 2>&1 && problems+="$user's Android app launchers left; "
+status="$(as_user "$CONTROL" config-status 2>&1)"
+[[ "$status" == not-installed ]] || problems+="config-status answers '$status'; "
 [[ -z "$problems" ]] && ok remove || fail remove "$problems"
 
-# --- 11. install again, as the Image Manager does -----------------------------
+# --- 12. install again, as the Image Manager does -----------------------------
 logged install "$CONTROL" install; rc=$?
 [[ "$rc" -eq 0 ]] && ok reinstall || fail reinstall "exit $rc: $(tail_of install)"
 check_installed "-again"
 
-# --- 12. nothing failed along the way ------------------------------------------
+# --- 13. nothing failed along the way ------------------------------------------
 units="$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')"
 [[ -z "$units" ]] && ok system-units || fail system-units "$units"
 

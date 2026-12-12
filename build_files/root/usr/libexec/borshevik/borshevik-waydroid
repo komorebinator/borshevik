@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Installs, upgrades and removes Android (Waydroid) on this machine.
 # Run under pkexec by the Image Manager, as root by borshevik-modules (the App
-# Manager) and by borshevik-waydroid-update.service. See @WaydroidApp in spec/.
+# Manager), by borshevik-waydroid-update.service and by
+# borshevik-waydroid-configure.service. See @WaydroidApp in spec/.
 #
-#   borshevik-waydroid rendering   any user: prints `software` or `hardware`
-#   borshevik-waydroid install     root
-#   borshevik-waydroid upgrade     root
-#   borshevik-waydroid remove      root
+#   borshevik-waydroid rendering      any user: prints `software` or `hardware`
+#   borshevik-waydroid config-status  any user: prints `current`, `outdated` or
+#                                     `not-installed`
+#   borshevik-waydroid install        root
+#   borshevik-waydroid upgrade        root
+#   borshevik-waydroid configure      root: applies the configuration the booted
+#                                     release brings, downloading nothing
+#   borshevik-waydroid remove         root
 #   borshevik-waydroid google      root: the ID to register the device with Google,
 #                                  and whether Android has signed in to it
 set -euo pipefail
@@ -70,10 +75,13 @@ GSF_DB=.local/share/waydroid/data/data/com.google.android.gsf/databases/gservice
 ACCOUNTS_DB=.local/share/waydroid/data/system_ce/0/accounts_ce.db
 # Reads both, for `google`.
 ACCOUNTS_TOOL=/usr/libexec/borshevik/borshevik-waydroid-accounts
-# `<operation> <pid>` while install, upgrade or remove runs, under an flock;
+# `<operation> <pid>` while install, upgrade, configure or remove runs, under an flock;
 # `done <operation> <nanoseconds since the epoch>` once one has ended. Read by
 # the Image Manager.
 BUSY=/run/borshevik/waydroid-busy
+# The digest of the configuration last applied, as config_digest computes it;
+# readable by every user, for config-status.
+CONFIG_DIGEST=/var/lib/borshevik/waydroid-config
 OVERLAY_SYSTEM="${WAYDROID_DIR}/overlay/system"
 # Waydroid's LXC configuration of the container, which it rebuilds on every
 # init and upgrade; config.json's lxc lines go into it after each.
@@ -89,7 +97,7 @@ take_busy() { # operation
     exec 9<>"$BUSY"
     chmod 0644 "$BUSY"
     if ! flock -n 9; then
-        echo "Another Android operation is running: $(sed -n 's/^\(install\|upgrade\|remove\) [0-9]*$/\1/p' "$BUSY")" >&2
+        echo "Another Android operation is running: $(sed -n 's/^\(install\|upgrade\|configure\|remove\) [0-9]*$/\1/p' "$BUSY")" >&2
         exit 4
     fi
     BUSY_HELD="$1"
@@ -122,6 +130,48 @@ cmd_rendering() {
         esac
     done
     if [[ $found -eq 1 ]]; then echo software; else echo hardware; fi
+}
+
+# The configuration the booted release brings, as one SHA-256: config.json
+# without its images - they need a download, which upgrade makes - this
+# script, the files under $SHARE it copies or writes from, the running kernel's
+# release (keylayouts depend on its configuration) and the rendering answer.
+config_digest() {
+    {
+        python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c.pop("images", None); print(json.dumps(c, sort_keys=True))' "$CONFIG"
+        sha256sum "$(readlink -f "${BASH_SOURCE[0]}")"
+        find "$SHARE" -type f ! -path "$CONFIG" -print0 | sort -z | xargs -0 -r sha256sum
+        uname -r
+        cmd_rendering
+    } | sha256sum | cut -d' ' -f1
+}
+
+# Records the configuration just applied, after everything else was written.
+write_config_digest() {
+    local digest
+    digest="$(config_digest)" || return 1
+    mkdir -p "$(dirname "$CONFIG_DIGEST")"
+    echo "$digest" > "${CONFIG_DIGEST}.new"
+    chmod 0644 "${CONFIG_DIGEST}.new"
+    mv -f "${CONFIG_DIGEST}.new" "$CONFIG_DIGEST"
+}
+
+# Whether the applied configuration is the one the booted release brings.
+cmd_config_status() {
+    if [[ ! -f "$STAMP" ]]; then
+        echo not-installed
+        return
+    fi
+    local want have=
+    want="$(config_digest)" || exit 1
+    [[ -r "$CONFIG_DIGEST" ]] && have="$(<"$CONFIG_DIGEST")"
+    if [[ "$have" == "$want" ]]; then echo current; else echo outdated; fi
+}
+
+# Whether anyone's Android container is running or frozen, as the update
+# service's condition asks it.
+container_in_use() {
+    waydroid status 2>/dev/null | grep -Eq '^Container:[[:space:]]*(RUNNING|FROZEN)'
 }
 
 # The Android version (11, 13) of the installed system image, read from its
@@ -738,6 +788,7 @@ cmd_install() {
     systemctl enable --now "$UPDATE_TIMER"
 
     install_entries
+    write_config_digest
 
     mkdir -p "$(dirname "$STAMP")"
     chmod 0755 "$(dirname "$STAMP")"
@@ -805,13 +856,46 @@ cmd_upgrade() {
     if [[ -n "$version_changed" ]]; then
         echo "$after" > "$STAMP"
     fi
+    write_config_digest
     step "Android ${after} is up to date"
+}
+
+# What upgrade writes, without the channel and without `waydroid upgrade`: the
+# configuration the booted release brings, applied on any connection. Not
+# while anyone's Android runs, which regenerating its properties would restart;
+# the launch wrapper asks for it before Android starts.
+cmd_configure() {
+    require_root configure
+    take_busy configure
+    if [[ ! -f "$STAMP" ]]; then
+        echo "Android is not installed; nothing to configure"
+        return
+    fi
+    if container_in_use; then
+        echo "Android is running; its configuration is applied before it next starts"
+        return
+    fi
+
+    step "Applying Android's configuration"
+    write_first_boot
+    write_theme
+    write_google_watch
+    write_crash_watchdog
+    write_orphan_reaper
+    write_keylayouts
+    write_distrusted_cas
+    apply_settings
+    install_entries
+    waydroid upgrade -o
+    write_lxc_config
+    write_config_digest
+    step "Android's configuration is up to date"
 }
 
 # What remove undoes on the system, and a failed install too: everything but
 # the user's own Android data.
 remove_system() {
-    rm -f "$STAMP"
+    rm -f "$STAMP" "$CONFIG_DIGEST"
     rm -f "$ANDROID_ENTRY_DEST" "$APPS_ENTRY_DEST" "$APK_ENTRY_DEST" "$MARKET_ENTRY_DEST"
     associations unset || echo "could not take Android's associations out of ${MIMEAPPS_DEST}" >&2
 
@@ -873,13 +957,15 @@ cmd_google() {
 }
 
 case "${1:-}" in
-    rendering) cmd_rendering ;;
-    install)   cmd_install ;;
-    upgrade)   cmd_upgrade ;;
-    remove)    cmd_remove ;;
-    google)    cmd_google ;;
+    rendering)     cmd_rendering ;;
+    config-status) cmd_config_status ;;
+    install)       cmd_install ;;
+    upgrade)       cmd_upgrade ;;
+    configure)     cmd_configure ;;
+    remove)        cmd_remove ;;
+    google)        cmd_google ;;
     *)
-        echo "usage: borshevik-waydroid rendering|install|upgrade|remove|google" >&2
+        echo "usage: borshevik-waydroid rendering|config-status|install|upgrade|configure|remove|google" >&2
         exit 2
         ;;
 esac

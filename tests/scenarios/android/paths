@@ -20,3 +20,9 @@ build_files/scripts/finalize-image.sh
 build_files/scripts/install-rpm-packages.sh
 build_files/root/usr/share/borshevik-image-manager/waydroid.js
 tests/scenarios/android/**
+# launch: the wrapper on PATH, its link, and the unit and rule it applies the
+# configuration through
+build_files/root/usr/libexec/borshevik/borshevik-waydroid-launch
+build_files/root/usr/lib/tmpfiles.d/borshevik-waydroid.conf
+build_files/root/usr/lib/systemd/system/borshevik-waydroid-configure.service
+build_files/root/usr/share/polkit-1/rules.d/50-borshevik-waydroid-configure.rules

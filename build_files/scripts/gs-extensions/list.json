@@ -48,6 +48,11 @@
         "schemas": "schemas"
     },
     {
+        "repo": "https://github.com/komorebinator/borshevik-waydroid-indicator",
+        "branch": "main",
+        "dir": "borshevik-waydroid-indicator@komorebinator"
+    },
+    {
         "repo": "https://github.com/CleoMenezesJr/weather-oclock",
         "dir": "weatheroclock@CleoMenezesJr.github.io",
         "schemas": "schemas",

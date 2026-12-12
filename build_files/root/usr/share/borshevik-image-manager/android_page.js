@@ -47,7 +47,7 @@ class AndroidPage extends Adw.Bin {
       vendorTime: null,
       runtime: { state: 'stopped', uptime: null },
       signedInLocally: null,
-      check: { phase: 'idle', downloadSize: null, message: '' },
+      check: { phase: 'idle', downloadSize: null, images: false, configOutdated: false, message: '' },
       autoUpdates: { enabled: null, busy: false },
       softwareRendering: false,
       google: { phase: 'hidden', id: null, signedIn: null, message: '' }
@@ -346,6 +346,7 @@ class AndroidPage extends Adw.Bin {
       this._busyLabel.set_label(i18n.t({
         install: 'android_busy_install',
         upgrade: 'android_busy_upgrade',
+        configure: 'android_busy_upgrade',
         remove: 'android_busy_remove'
       }[a.busy]));
       this._metaLabel.visible = false;
@@ -396,7 +397,10 @@ class AndroidPage extends Adw.Bin {
     this._primaryButton.set_label(phase === 'available' ? i18n.t('primary_update') : i18n.t('primary_check'));
 
     let status = '';
-    if (phase === 'available') {
+    if (phase === 'available' && !a.check.images) {
+      // Only the configuration: nothing to download.
+      status = i18n.t('updates_available');
+    } else if (phase === 'available') {
       const size = a.check.downloadSize || i18n.t('unknown');
       status = `${i18n.t('updates_available')} ${i18n.t('download_size')}: ${size}.`;
     } else if (phase === 'no_updates') {
@@ -408,18 +412,20 @@ class AndroidPage extends Adw.Bin {
   }
 
   async _check() {
-    this._android.check = { phase: 'checking', downloadSize: null, message: '' };
+    this._android.check = { phase: 'checking', downloadSize: null, images: false, configOutdated: false, message: '' };
     this._applyState();
     try {
       const res = await checkForUpdate(readImage());
       this._android.check = {
         phase: res.available ? 'available' : 'no_updates',
         downloadSize: res.downloadSize,
+        images: res.images,
+        configOutdated: res.configOutdated,
         message: ''
       };
     } catch (e) {
       logError(e, 'Android update check failed');
-      this._android.check = { phase: 'error', downloadSize: null, message: e?.message ?? String(e) };
+      this._android.check = { phase: 'error', downloadSize: null, images: false, configOutdated: false, message: e?.message ?? String(e) };
     }
     this._applyState();
   }
@@ -572,7 +578,7 @@ class AndroidPage extends Adw.Bin {
     await this._window._runWithProgress(['pkexec', CONTROL, subcommand], title, {
       withAuthRetry: false
     });
-    this._android.check = { phase: 'idle', downloadSize: null, message: '' };
+    this._android.check = { phase: 'idle', downloadSize: null, images: false, configOutdated: false, message: '' };
     await this._refresh();
   }
 
