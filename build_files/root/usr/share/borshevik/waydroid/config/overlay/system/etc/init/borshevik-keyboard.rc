@@ -1,0 +1,11 @@
+service borshevik_keyboard /system/bin/sh /system/etc/borshevik-keyboard.sh
+    user root
+    group root
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start borshevik_keyboard
+
+on property:persist.borshevik.keyboard=*
+    restart borshevik_keyboard

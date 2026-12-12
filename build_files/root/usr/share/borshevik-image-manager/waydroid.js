@@ -1,6 +1,7 @@
 // Android (Waydroid) state, read without privileges, and the commands that
 // change it. The counterpart of rpm_ostree.js for @WaydroidApp.
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import { runCommandCapture } from './util.js';
@@ -10,7 +11,18 @@ export const CONTROL = '/usr/libexec/borshevik/borshevik-waydroid';
 export const UPDATE_TIMER = 'borshevik-waydroid-update.timer';
 
 const STAMP = '/var/lib/borshevik/waydroid-installed';
-const BUSY = '/run/borshevik/waydroid-busy';
+// The scope systemd keeps while borshevik-waydroid installs, upgrades,
+// configures or removes Android, described `borshevik-waydroid <operation>`.
+const OPERATION_UNIT = 'borshevik-waydroid-operation.scope';
+const OPERATIONS = ['install', 'upgrade', 'configure', 'remove'];
+const RUNNING_STATES = ['active', 'activating', 'deactivating'];
+const SYSTEMD = 'org.freedesktop.systemd1';
+const SYSTEMD_PATH = '/org/freedesktop/systemd1';
+const SYSTEMD_MANAGER = 'org.freedesktop.systemd1.Manager';
+const SYSTEMD_UNIT = 'org.freedesktop.systemd1.Unit';
+// systemd's object path for a unit: every character but a letter or a digit as _xx.
+const OPERATION_UNIT_PATH = `${SYSTEMD_PATH}/unit/${OPERATION_UNIT.replace(/[^A-Za-z0-9]/g,
+  (c) => `_${c.charCodeAt(0).toString(16).padStart(2, '0')}`)}`;
 const WAYDROID_CFG = '/var/lib/waydroid/waydroid.cfg';
 const CONFIG = '/usr/share/borshevik/waydroid/config/config.json';
 
@@ -32,24 +44,71 @@ export function isInstalled() {
   return { installed: true, version: text.trim() || null };
 }
 
-// What the busy file says, read once: the operation borshevik-waydroid is
-// running right now — 'install', 'upgrade', 'configure' or 'remove' — or null; and the one it
-// last finished since boot, with when, as one string ('install 1791…') that
-// changes with every operation, or null when none has run. The file holds
-// `<operation> <pid>` while one runs and `done <operation> <time>` once one has
-// ended; a pid no longer alive means one that crashed, not one still running.
-export function operations() {
-  const text = (_readText(BUSY) ?? '').trim();
-  const running = text.match(/^(install|upgrade|configure|remove) (\d+)$/);
-  const done = text.match(/^done (install|upgrade|configure|remove) (\d+)$/);
-  return {
-    busy: running && GLib.file_test(`/proc/${running[2]}`, GLib.FileTest.EXISTS) ? running[1] : null,
-    last: done ? `${done[1]} ${done[2]}` : null
-  };
-}
+// Follows the operation borshevik-waydroid runs, by systemd's signals on the
+// system bus, and calls back with it — 'install', 'upgrade', 'configure' or
+// 'remove' — or null: once as soon as it is known, then at every change, until
+// the function it returns is called. systemd tells when an operation begins and
+// when it ends, however it ends, so nothing is polled.
+export function watchOperation(callback) {
+  const bus = Gio.DBus.system;
+  const cancellable = new Gio.Cancellable();
+  let asked = 0; // the newest read, so that an older answer arriving late is dropped
+  let last; // undefined until the first answer, which is always reported
 
-export function busyOperation() {
-  return operations().busy;
+  const call = (path, iface, method, args) => new Promise((resolve, reject) => {
+    bus.call(SYSTEMD, path, iface, method, args, null, Gio.DBusCallFlags.NONE, -1, cancellable,
+      (conn, res) => {
+        try {
+          resolve(conn.call_finish(res).deepUnpack());
+        } catch (e) {
+          reject(e);
+        }
+      });
+  });
+
+  // GetUnit, unlike a call on the unit's own path, loads nothing: a unit that
+  // is not loaded is no operation, and asking must not load one.
+  const read = async () => {
+    const generation = ++asked;
+    let operation = null;
+    try {
+      const [path] = await call(SYSTEMD_PATH, SYSTEMD_MANAGER, 'GetUnit',
+        new GLib.Variant('(s)', [OPERATION_UNIT]));
+      const [props] = await call(path, 'org.freedesktop.DBus.Properties', 'GetAll',
+        new GLib.Variant('(s)', [SYSTEMD_UNIT]));
+      const state = props.ActiveState?.unpack();
+      const name = props.Description?.unpack().replace(/^borshevik-waydroid /, '');
+      if (RUNNING_STATES.includes(state) && OPERATIONS.includes(name))
+        operation = name;
+    } catch (e) {
+      if (cancellable.is_cancelled())
+        return;
+      if (Gio.DBusError.get_remote_error(e) !== 'org.freedesktop.systemd1.NoSuchUnit')
+        logError(e, 'Reading the Android operation from systemd failed');
+    }
+    if (generation !== asked || cancellable.is_cancelled() || operation === last)
+      return;
+    last = operation;
+    callback(operation);
+  };
+
+  const subscriptions = [
+    bus.signal_subscribe(SYSTEMD, SYSTEMD_MANAGER, 'UnitNew', SYSTEMD_PATH, OPERATION_UNIT,
+      Gio.DBusSignalFlags.NONE, () => read()),
+    bus.signal_subscribe(SYSTEMD, SYSTEMD_MANAGER, 'UnitRemoved', SYSTEMD_PATH, OPERATION_UNIT,
+      Gio.DBusSignalFlags.NONE, () => read()),
+    bus.signal_subscribe(SYSTEMD, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+      OPERATION_UNIT_PATH, SYSTEMD_UNIT, Gio.DBusSignalFlags.NONE, () => read())
+  ];
+  // systemd sends its unit signals only once a client has subscribed; another
+  // subscription of this connection makes this one fail, which changes nothing.
+  call(SYSTEMD_PATH, SYSTEMD_MANAGER, 'Subscribe', null).catch(() => {}).finally(() => read());
+
+  return () => {
+    cancellable.cancel();
+    for (const id of subscriptions)
+      bus.signal_unsubscribe(id);
+  };
 }
 
 // The installed images' build times, as waydroid.cfg records them — what

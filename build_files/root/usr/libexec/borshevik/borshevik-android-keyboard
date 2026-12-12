@@ -1,0 +1,112 @@
+#!/usr/bin/gjs -m
+// Keeps Android's keyboard layout the one GNOME types in: hands Android the
+// name of its own layout for GNOME's current one as persist.borshevik.keyboard
+// whenever that changes or a Waydroid session appears; borshevik-keyboard.sh
+// makes it the layout of Waydroid's keyboard inside Android.
+// See @WaydroidApp#components#keyboard-sync in spec/.
+
+import Gio from "gi://Gio";
+import GLib from "gi://GLib";
+
+// GNOME's xkb layout ids, to the layouts of Android 13's InputDevices package.
+const LAYOUTS = {
+  "us": "english_us",
+  "us+intl": "english_us_intl",
+  "us+colemak": "english_us_colemak",
+  "us+dvorak": "english_us_dvorak",
+  "us+workman": "english_us_workman",
+  "gb": "english_uk",
+  "de": "german",
+  "fr": "french",
+  "ca": "french_ca",
+  "ru": "russian",
+  "ru+mac": "russian_mac",
+  "es": "spanish",
+  "latam": "spanish_latin",
+  "ch": "swiss_german",
+  "ch+fr": "swiss_french",
+  "be": "belgian",
+  "bg": "bulgarian",
+  "bg+phonetic": "bulgarian_phonetic",
+  "it": "italian",
+  "dk": "danish",
+  "no": "norwegian",
+  "se": "swedish",
+  "fi": "finnish",
+  "hr": "croatian",
+  "cz": "czech",
+  "cz+qwerty": "czech_qwerty",
+  "ee": "estonian",
+  "hu": "hungarian",
+  "is": "icelandic",
+  "br": "brazilian",
+  "pt": "portuguese",
+  "sk": "slovak",
+  "si": "slovenian",
+  "tr": "turkish",
+  "tr+f": "turkish_f",
+  "ua": "ukrainian",
+  "ara": "arabic",
+  "gr": "greek",
+  "il": "hebrew",
+  "lt": "lithuanian",
+  "lv": "latvian",
+  "ir": "persian",
+  "az": "azerbaijani",
+  "pl": "polish",
+  "by": "belarusian",
+  "mn": "mongolian",
+  "ge": "georgian",
+};
+// For a layout Android has none for, and for an input method: a layout with its
+// letters elsewhere would be worse, and an input method makes its own characters.
+const FALLBACK = "english_us";
+
+const settings = new Gio.Settings({ schema_id: "org.gnome.desktop.input-sources" });
+let sessionPresent = false;
+let handOver = null; // the `waydroid prop set` still waiting for Android, if any
+let handing = null; // the value it hands, or the last one handed in this session
+
+// GNOME Shell puts the current source first in mru-sources at every switch; until
+// the first switch, or when it names a source no longer there, the first of sources.
+function currentSource() {
+  const sources = settings.get_value("sources").deepUnpack();
+  const [first] = settings.get_value("mru-sources").deepUnpack();
+  if (first && sources.some(([type, id]) => type === first[0] && id === first[1]))
+    return first;
+  return sources[0] ?? null;
+}
+
+function layout() {
+  const source = currentSource();
+  if (!source || source[0] !== "xkb") return FALLBACK;
+  return LAYOUTS[source[1]] ?? FALLBACK;
+}
+
+// `waydroid prop set` waits by itself until Android can take the property, so
+// it may run for as long as Android takes to start; a newer value replaces it.
+function push() {
+  if (!sessionPresent) return;
+  const value = layout();
+  if (value === handing) return;
+  handOver?.force_exit();
+  handing = value;
+  const proc = Gio.Subprocess.new(["waydroid", "prop", "set", "persist.borshevik.keyboard", value],
+    Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
+  handOver = proc;
+  proc.wait_async(null, () => {
+    if (handOver !== proc) return;
+    handOver = null;
+    if (proc.get_if_exited() && proc.get_exit_status() === 0) print(`handed Android ${value}`);
+    else handing = null;
+  });
+}
+
+settings.connect("changed::sources", push);
+settings.connect("changed::mru-sources", push);
+
+Gio.bus_watch_name(Gio.BusType.SESSION, "id.waydro.Session", Gio.BusNameWatcherFlags.NONE,
+  () => { sessionPresent = true; handing = null; push(); },
+  () => { sessionPresent = false; handOver?.force_exit(); handOver = null; handing = null; });
+
+new GLib.MainLoop(null, false).run();

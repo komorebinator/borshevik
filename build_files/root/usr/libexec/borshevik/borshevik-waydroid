@@ -16,9 +16,8 @@
 #                                  and whether Android has signed in to it
 set -euo pipefail
 
-# On the way out: an install that failed undoes what it did to the system; an
-# operation that held the busy lock leaves in the busy file which operation
-# ended and when; and the script never exits with 126 or 127, which pkexec
+# On the way out: an install that failed undoes what it did to the system; and
+# the script never exits with 126 or 127, which pkexec
 # returns when the password is refused and callers tell a cancelled prompt
 # from a broken install by.
 on_exit() {
@@ -30,9 +29,6 @@ on_exit() {
     if [[ -n "${INSTALLING:-}" ]]; then
         set +e
         remove_system >/dev/null 2>&1
-    fi
-    if [[ -n "${BUSY_HELD:-}" ]]; then
-        printf "done %s %s\n" "$BUSY_HELD" "$(date +%s%N)" > "$BUSY"
     fi
     # Only these are rewritten; any other status, a signal's included, stands.
     if [[ $rc -eq 126 || $rc -eq 127 ]]; then
@@ -69,8 +65,9 @@ MARKET_ENTRY_SRC="${CONFIG_DIR}/borshevik-android-market.desktop"
 MARKET_ENTRY_DEST=/usr/local/share/applications/borshevik-android-market.desktop
 APK_MIME=application/vnd.android.package-archive
 UPDATE_TIMER=borshevik-waydroid-update.timer
-# The user service handing Android GNOME's colours.
+# The user services handing Android GNOME's colours and its keyboard layout.
 THEME_SYNC=borshevik-android-theme.service
+KEYBOARD_SYNC=borshevik-android-keyboard.service
 # An OTA channel listing only the images config.json approves, written from it
 # before every init and upgrade; Waydroid builds the files' paths from it.
 CHANNEL_DIR=/var/lib/borshevik/waydroid-ota
@@ -80,10 +77,10 @@ GSF_DB=.local/share/waydroid/data/data/com.google.android.gsf/databases/gservice
 ACCOUNTS_DB=.local/share/waydroid/data/system_ce/0/accounts_ce.db
 # Reads both, for `google`.
 ACCOUNTS_TOOL=/usr/libexec/borshevik/borshevik-waydroid-accounts
-# `<operation> <pid>` while install, upgrade, configure or remove runs, under an flock;
-# `done <operation> <nanoseconds since the epoch>` once one has ended. Read by
-# the Image Manager.
-BUSY=/run/borshevik/waydroid-busy
+# The scope systemd keeps while install, upgrade, configure or remove runs,
+# described `borshevik-waydroid <operation>`: the lock, and what the Image
+# Manager and the indicator follow on the system bus (control#fields#busy).
+OPERATION_UNIT=borshevik-waydroid-operation.scope
 # The digest of the configuration last applied, as config_digest computes it;
 # readable by every user, for config-status.
 CONFIG_DIGEST=/var/lib/borshevik/waydroid-config
@@ -94,19 +91,25 @@ LXC_CONFIG="${WAYDROID_DIR}/lxc/waydroid/config"
 
 step() { echo "==> $*"; }
 
-# Takes the busy lock for one operation, or refuses with exit 4 when another
-# holds it. The lock is the open fd 9 and goes with this process.
-take_busy() { # operation
-    mkdir -p "$(dirname "$BUSY")"
-    chmod 0755 "$(dirname "$BUSY")"
-    exec 9<>"$BUSY"
-    chmod 0644 "$BUSY"
-    if ! flock -n 9; then
-        echo "Another Android operation is running: $(sed -n 's/^\(install\|upgrade\|configure\|remove\) [0-9]*$/\1/p' "$BUSY")" >&2
-        exit 4
+# Runs this operation again inside OPERATION_UNIT, in place of this process, so
+# signals sent to it still reach it; returns only in that second run. Refuses
+# with exit 4 when another operation's scope is there. systemd itself refuses a
+# second scope of the name, so of two operations started at the same moment one
+# fails here with systemd's message and exit 1, having changed nothing.
+enter_operation() { # operation
+    if [[ "${BORSHEVIK_WAYDROID_OPERATION:-}" == "$1" ]]; then
+        return
     fi
-    BUSY_HELD="$1"
-    echo "$1 $$" > "$BUSY"
+    case "$(systemctl show -P ActiveState "$OPERATION_UNIT" 2>/dev/null)" in
+        active|activating|deactivating)
+            local running
+            running="$(systemctl show -P Description "$OPERATION_UNIT" 2>/dev/null)"
+            echo "Another Android operation is running: ${running#borshevik-waydroid }" >&2
+            exit 4
+            ;;
+    esac
+    BORSHEVIK_WAYDROID_OPERATION="$1" exec systemd-run --scope --collect --quiet \
+        --unit="$OPERATION_UNIT" --description="borshevik-waydroid $1" -- "$0" "$1"
 }
 
 require_root() {
@@ -542,7 +545,7 @@ install_entries() {
 
 cmd_install() {
     require_root install
-    take_busy install
+    enter_operation install
     # From here a failure undoes what the install did (on_exit), until the stamp.
     INSTALLING=1
     rm -f "$STAMP"
@@ -593,23 +596,24 @@ cmd_install() {
     echo "$version" > "$STAMP"
     chmod 0644 "$STAMP"
     INSTALLING=
-    start_theme_sync
+    start_session_sync
     step "Android ${version} is installed"
 }
 
-# theme-sync's condition kept it from starting in the session of the user who
-# installed Android, which began before the stamp existed; start it there now.
-start_theme_sync() {
+# The conditions of theme-sync and keyboard-sync kept them from starting in the
+# session of the user who installed Android, which began before the stamp
+# existed; start them there now.
+start_session_sync() {
     [[ -n "${PKEXEC_UID:-}" ]] || return 0
     local user
     user="$(getent passwd "$PKEXEC_UID" | cut -d: -f1)"
     [[ -n "$user" ]] || return 0
-    systemctl --user -M "${user}@" start "$THEME_SYNC" 2>/dev/null || true
+    systemctl --user -M "${user}@" start "$THEME_SYNC" "$KEYBOARD_SYNC" 2>/dev/null || true
 }
 
 cmd_upgrade() {
     require_root upgrade
-    take_busy upgrade
+    enter_operation upgrade
     if [[ ! -f "$STAMP" ]]; then
         echo "Android is not installed; nothing to upgrade"
         return
@@ -661,7 +665,7 @@ cmd_upgrade() {
 # the launch wrapper asks for it before Android starts.
 cmd_configure() {
     require_root configure
-    take_busy configure
+    enter_operation configure
     if [[ ! -f "$STAMP" ]]; then
         echo "Android is not installed; nothing to configure"
         return
@@ -703,7 +707,7 @@ remove_system() {
 
 cmd_remove() {
     require_root remove
-    take_busy remove
+    enter_operation remove
     remove_system
 
     if [[ -n "${PKEXEC_UID:-}" ]]; then

@@ -34,7 +34,8 @@ LAUNCH=/usr/libexec/borshevik/borshevik-waydroid-launch
 CONFIGURE=borshevik-waydroid-configure.service
 CONFIG_DIGEST=/var/lib/borshevik/waydroid-config
 CHANNEL=file:///var/lib/borshevik/waydroid-ota
-BUSY=/run/borshevik/waydroid-busy
+# control#busy: the scope systemd keeps while an operation runs
+OPERATION_UNIT=borshevik-waydroid-operation.scope
 logs=/var/tmp/scenario-android
 mkdir -p "$logs"
 
@@ -55,6 +56,20 @@ logged() { # name, command...
     return "$rc"
 }
 tail_of() { tail -n 8 "$logs/$1.log" | tr '\n' ' ' | cut -c1-600; }
+
+# Whether control#busy's scope is loaded, or running, asked without loading it
+# (`systemctl show` of a name loads a stub unit for it).
+operation_loaded() { systemctl list-units --all --plain --no-legend "$OPERATION_UNIT" 2>/dev/null | grep -q .; }
+operation_active() { systemctl list-units --state=active --plain --no-legend "$OPERATION_UNIT" 2>/dev/null | grep -q .; }
+# Waits for the scope to be unloaded: systemd collects it once its last process
+# has exited.
+operation_gone() { # seconds
+    for _ in $(seq $(($1 * 10))); do
+        operation_loaded || return 0
+        sleep 0.1
+    done
+    return 1
+}
 
 session_running() { as_user waydroid status 2>/dev/null | grep -Eq '^Session:[[:space:]]*RUNNING'; }
 
@@ -251,8 +266,8 @@ for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v
     [[ "$whiteouts" == "$expected" ]] && ok "distrusted-cas$s" \
         || fail "distrusted-cas$s" "$whiteouts whiteouts in $cas, config.json distrusts $expected"
 
-    grep -qE '^done (install|upgrade) [0-9]+$' "$BUSY" && ok "not-busy$s" \
-        || fail "not-busy$s" "$BUSY holds '$(cat "$BUSY")', not the record of an ended operation"
+    operation_gone 10 && ok "not-busy$s" \
+        || fail "not-busy$s" "$OPERATION_UNIT still loaded: $(systemctl list-units --all --plain --no-legend "$OPERATION_UNIT"; systemd-cgls --no-pager -u "$OPERATION_UNIT" 2>&1 | head -10)"
 
     local status
     status="$(as_user "$CONTROL" config-status 2>&1)"
@@ -361,11 +376,6 @@ direct="$(as_user /usr/bin/waydroid status 2>&1; echo "exit $?")"
 [[ "$through" == "$direct" ]] || problems+="waydroid status through the wrapper gave '$through', directly '$direct'; "
 [[ -z "$problems" ]] && ok launch-without-android || fail launch-without-android "$problems"
 
-# the busy file's directory is there from boot, before any operation, for the
-# indicator to watch the file in
-[[ -d /run/borshevik && ! -e /run/borshevik/waydroid-busy ]] && ok busy-directory-at-boot \
-    || fail busy-directory-at-boot "$(ls -la /run/borshevik 2>&1)"
-
 # --- 2. the dispatcher refuses what is not in its table ---------------------
 out="$("$MODULES" prepare bogus 2>&1)"; rc=$?
 if [[ "$rc" -eq 2 && "$out" != *"::module"* && ! -e "$STAMP" ]]; then
@@ -377,12 +387,12 @@ fi
 # --- 3. an install cut short -------------------------------------------------
 # A logout or shutdown while waydroid init is downloading Android: the install
 # undoes what it had done, ends with the signal's status rather than a success,
-# and leaves the busy lock free, so the install that follows runs.
+# and its scope (control#busy) goes with it, so the install that follows runs.
 cut_short install-cut '{ pgrep -g "$pgid" -f "bin/waydroid init" >/dev/null && sleep 5; }' install
 problems="$(system_part_gone)"
 [[ -n "$cut_in_time" ]] || problems+="install ended on its own before it could be cut short; "
 [[ "$cut_rc" -eq 143 ]] || problems+="exit $cut_rc, not 143 (SIGTERM): $(tail_of install-cut); "
-grep -qE '^done install [0-9]+$' "$BUSY" || problems+="$BUSY holds '$(cat "$BUSY")', not the record of an ended install; "
+operation_gone 60 || problems+="$OPERATION_UNIT still loaded after the install ended; "
 [[ -z "$problems" ]] && ok install-cut-short || fail install-cut-short "$problems"
 
 # --- 4. install as the App Manager does --------------------------------------
@@ -543,6 +553,39 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     if got="$(theme_applied 2190a4 no)"; then ok theme-sync-change; else fail theme-sync-change "teal and light not applied: $got"; fi
     as_user gsettings set org.gnome.desktop.interface accent-color "${accent//\'/}"
     as_user gsettings set org.gnome.desktop.interface color-scheme "${scheme//\'/}"
+
+    # keyboard-sync hands Android the layout GNOME types in, and the keyboard
+    # service makes it the current layout of Waydroid's keyboard, read back
+    # through InputManager (getCurrentKeyboardLayoutForInputDevice, transaction 17)
+    keyboard_applied() { # Android's layout name
+        local current
+        for _ in $(seq 30); do
+            current="$(timeout 20 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -v PATH=/system/bin:/system/xbin \
+                -- /system/bin/service call input 17 i32 1 s16 vendor:1,product:1 i32 1 i32 1 2>/dev/null \
+                | grep -o "'[^']*'" | tr -d "'\n." | grep -o 'keyboard_layout_[a-z_]*')"
+            [[ "$current" == "keyboard_layout_$1" ]] && return 0
+            sleep 2
+        done
+        echo "Android's layout '${current:-none}'"
+        return 1
+    }
+    choose_layout() { # GNOME's sources, the current one first (mru-sources)
+        as_user gsettings set org.gnome.desktop.input-sources sources "$1"
+        as_user gsettings set org.gnome.desktop.input-sources mru-sources "$2"
+    }
+    local sources mru
+    sources="$(as_user gsettings get org.gnome.desktop.input-sources sources)"
+    mru="$(as_user gsettings get org.gnome.desktop.input-sources mru-sources)"
+    choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'ru'), ('xkb', 'us')]"
+    as_user systemctl --user start borshevik-android-keyboard.service
+    if got="$(keyboard_applied russian)"; then ok keyboard-sync; else fail keyboard-sync "ru chosen, russian not applied: $got"; fi
+    choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'us'), ('xkb', 'ru')]"
+    if got="$(keyboard_applied english_us)"; then ok keyboard-sync-switch; else fail keyboard-sync-switch "us chosen, english_us not applied: $got"; fi
+    choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'ru'), ('xkb', 'us')]"
+    keyboard_applied russian >/dev/null
+    choose_layout "[('xkb', 'us'), ('xkb', 'am')]" "[('xkb', 'am'), ('xkb', 'us')]"
+    if got="$(keyboard_applied english_us)"; then ok keyboard-sync-unknown; else fail keyboard-sync-unknown "am chosen, english_us not applied: $got"; fi
+    choose_layout "$sources" "$mru"
 
     # every package, not `waydroid app list`, which shows only those with a
     # launcher, and Google Play Services has none
@@ -876,28 +919,77 @@ stop_session
 nmcli device modify "$device" connection.metered "${metered_before:-unknown}" >/dev/null 2>&1
 
 # --- 10. upgrade -----------------------------------------------------------------
-# refused while another operation holds the busy lock, having changed nothing
-# The scenario holds the lock itself, on a descriptor of its own that no
-# child keeps after it is closed - a background `flock ... sleep` would leave
-# the sleep holding it after the flock process is killed.
+# refused while another operation holds control#busy, having changed nothing.
+# The scenario holds it itself: a scope of that name around a sleep, described
+# as an upgrade. The Image Manager's watchOperation, as tester, follows it from
+# before it is refused to after it ends.
 cfg_before="$(sha256sum /var/lib/waydroid/waydroid.cfg)"
-exec 8<>"$BUSY"
-flock 8
 digest_before="$(cat "$CONFIG_DIGEST" 2>/dev/null)"
-logged upgrade-busy "$CONTROL" upgrade 8>&-; rc=$?
-logged configure-busy "$CONTROL" configure 8>&-; crc=$?
-flock -u 8
-exec 8>&-
-if [[ "$rc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" && -f "$STAMP" ]]; then
+systemd-run --scope --collect --quiet --unit="$OPERATION_UNIT" \
+    --description='borshevik-waydroid upgrade' sleep infinity >/dev/null 2>&1 < /dev/null &
+holder=$!
+for _ in $(seq 100); do operation_active && break; sleep 0.1; done
+gjs_as_user operation-watch "
+import * as w from 'file:///usr/share/borshevik-image-manager/waydroid.js';
+async function main() {
+    const seen = [];
+    return await new Promise((resolve) => {
+        let stop = () => {};
+        const end = () => { stop(); resolve({ seen }); };
+        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => { end(); return GLib.SOURCE_REMOVE; });
+        stop = w.watchOperation((operation) => {
+            seen.push(operation);
+            print('seen ' + operation);
+            if (operation === null && seen.includes('upgrade'))
+                end();
+        });
+    });
+}" >"$logs/operation-watch.out" &
+watcher=$!
+for _ in $(seq 200); do grep -q '^seen upgrade$' "$logs/operation-watch.out" && break; sleep 0.1; done
+logged upgrade-busy "$CONTROL" upgrade; rc=$?
+logged configure-busy "$CONTROL" configure; crc=$?
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+wait "$watcher"
+operation_gone 10 || fail operation-scope-gone "$OPERATION_UNIT still loaded after the scenario's sleep was killed"
+if [[ "$rc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" && -f "$STAMP" ]] \
+    && grep -q 'Another Android operation is running: upgrade$' "$logs/upgrade-busy.log"; then
     ok upgrade-busy
 else
     fail upgrade-busy "exit $rc (expected 4), waydroid.cfg $([[ "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" ]] && echo unchanged || echo changed): $(tail_of upgrade-busy)"
 fi
-if [[ "$crc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" && "$(cat "$CONFIG_DIGEST" 2>/dev/null)" == "$digest_before" ]]; then
+if [[ "$crc" -eq 4 && "$(sha256sum /var/lib/waydroid/waydroid.cfg)" == "$cfg_before" && "$(cat "$CONFIG_DIGEST" 2>/dev/null)" == "$digest_before" ]] \
+    && grep -q 'Another Android operation is running: upgrade$' "$logs/configure-busy.log"; then
     ok configure-busy
 else
     fail configure-busy "exit $crc (expected 4), waydroid.cfg or the digest changed: $(tail_of configure-busy)"
 fi
+res="$(cat "$logs/operation-watch.out")"
+if [[ "$(json "$res" "d.get('seen') == ['upgrade', None]")" == True ]]; then
+    ok image-manager-operation
+else
+    fail image-manager-operation "${res:-no output} $(head -c 300 "$logs/operation-watch.err")"
+fi
+
+# a configure killed with SIGKILL partway, which no trap sees: its scope goes
+# once its last process has, and the next configure runs to its end
+echo stale > "$CONFIG_DIGEST"
+"$CONTROL" configure >"$logs/configure-killed.log" 2>&1 < /dev/null &
+victim=$!
+for _ in $(seq 200); do operation_active && break; sleep 0.05; done
+was_active=""; operation_active && was_active=1
+alive=""; kill -0 "$victim" 2>/dev/null && alive=1
+kill -KILL "$victim" 2>/dev/null
+wait "$victim" 2>/dev/null
+problems=""
+[[ -n "$was_active" ]] || problems+="configure's scope never became active: $(tail_of configure-killed); "
+[[ -n "$alive" ]] || problems+="configure ended before it could be killed: $(tail_of configure-killed); "
+operation_gone 120 || problems+="$OPERATION_UNIT still loaded two minutes after configure was killed: $(systemd-cgls --no-pager -u "$OPERATION_UNIT" 2>&1 | head -10 | tr '\n' ' '); "
+logged configure-after-kill "$CONTROL" configure; rc=$?
+status="$(as_user "$CONTROL" config-status 2>&1)"
+[[ "$rc" -eq 0 && "$status" == current ]] || problems+="the next configure: exit $rc, config-status '$status': $(tail_of configure-after-kill); "
+[[ -z "$problems" ]] && ok operation-killed || fail operation-killed "$problems"
 
 # the configuration outdated, the approved images in place: the Image Manager
 # offers Update for it alone, and the upgrade below applies it
