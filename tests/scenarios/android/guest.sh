@@ -18,6 +18,7 @@ MODULES=/usr/libexec/borshevik/borshevik-modules
 STAMP=/var/lib/borshevik/waydroid-installed
 ENTRY=/usr/local/share/applications/borshevik-android.desktop
 APPS_ENTRY=/usr/local/share/applications/borshevik-android-apps.desktop
+SETTINGS_ENTRY=/usr/local/share/applications/borshevik-android-settings.desktop
 APK_ENTRY=/usr/local/share/applications/borshevik-apk-install.desktop
 MIMEAPPS=/usr/local/share/applications/mimeapps.list
 APK_MIME=application/vnd.android.package-archive
@@ -167,7 +168,7 @@ check_installed() { # suffix
         fail "firewall$s" "waydroid0 is not in the permanent trusted zone"
     fi
 
-    [[ -f "$ENTRY" && -f "$APPS_ENTRY" ]] && ok "entry$s" || fail "entry$s" "no $ENTRY or $APPS_ENTRY"
+    [[ -f "$ENTRY" && -f "$APPS_ENTRY" && -f "$SETTINGS_ENTRY" ]] && ok "entry$s" || fail "entry$s" "no $ENTRY, $APPS_ENTRY or $SETTINGS_ENTRY"
 
     # APKs open in the installer while Android is installed
     local apk_default
@@ -284,7 +285,7 @@ system_part_gone() {
     [[ -e "$CONFIG_DIGEST" ]] && problems+="$CONFIG_DIGEST left; "
     [[ -e /var/lib/waydroid ]] && problems+="/var/lib/waydroid left; "
     [[ -e /var/lib/borshevik/waydroid-ota ]] && problems+="/var/lib/borshevik/waydroid-ota left; "
-    [[ -e "$ENTRY" || -e "$APPS_ENTRY" ]] && problems+="an Android entry left; "
+    [[ -e "$ENTRY" || -e "$APPS_ENTRY" || -e "$SETTINGS_ENTRY" ]] && problems+="an Android entry left; "
     [[ -e "$APK_ENTRY" ]] && problems+="the APK entry left; "
     grep -qF "${APK_MIME}=" "$MIMEAPPS" 2>/dev/null && problems+="the APK association left in mimeapps.list; "
     grep -qxF "$FOREIGN_DEFAULT" "$MIMEAPPS" 2>/dev/null || problems+="the other default in mimeapps.list lost; "
@@ -342,7 +343,7 @@ problems=""
 systemctl is-active -q "$TIMER" && problems+="$TIMER is active; "
 [[ "$(systemctl is-enabled "$CONTAINER" 2>&1)" == disabled ]] || problems+="$CONTAINER is $(systemctl is-enabled "$CONTAINER" 2>&1); "
 systemctl is-active -q "$CONTAINER" && problems+="$CONTAINER is active; "
-[[ -e "$ENTRY" || -e "$APPS_ENTRY" ]] && problems+="an Android entry exists; "
+[[ -e "$ENTRY" || -e "$APPS_ENTRY" || -e "$SETTINGS_ENTRY" ]] && problems+="an Android entry exists; "
 [[ -e "$APK_ENTRY" || -e "$MIMEAPPS" ]] && problems+="the APK entry or its mimeapps.list exists; "
 grep -qx 'NoDisplay=true' /usr/share/applications/Waydroid.desktop || problems+="the package's Waydroid entry is not hidden; "
 grep -q '^MimeType=' /usr/share/applications/waydroid.app.install.desktop && problems+="the package's APK installer still takes APKs; "

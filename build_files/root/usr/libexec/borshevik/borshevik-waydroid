@@ -53,6 +53,8 @@ ANDROID_ENTRY_DEST=/usr/local/share/applications/borshevik-android.desktop
 # Android's own list of its apps, where they are updated and uninstalled.
 APPS_ENTRY_SRC="${CONFIG_DIR}/borshevik-android-apps.desktop"
 APPS_ENTRY_DEST=/usr/local/share/applications/borshevik-android-apps.desktop
+SETTINGS_ENTRY_SRC="${CONFIG_DIR}/borshevik-android-settings.desktop"
+SETTINGS_ENTRY_DEST=/usr/local/share/applications/borshevik-android-settings.desktop
 # What opens an APK while Android is installed: the installer's entry, and the
 # one line of /usr/local's mimeapps.list that makes it the default over
 # /usr/share's archive manager.
@@ -537,6 +539,7 @@ EOF
 install_entries() {
     install -D -m 0644 "$ANDROID_ENTRY_SRC" "$ANDROID_ENTRY_DEST"
     install -D -m 0644 "$APPS_ENTRY_SRC" "$APPS_ENTRY_DEST"
+    install -D -m 0644 "$SETTINGS_ENTRY_SRC" "$SETTINGS_ENTRY_DEST"
     install -D -m 0644 "$APK_ENTRY_SRC" "$APK_ENTRY_DEST"
     install -D -m 0644 "$MARKET_ENTRY_SRC" "$MARKET_ENTRY_DEST"
     # Someone else's file: a failure there is reported, and stops nothing.
@@ -692,7 +695,7 @@ cmd_configure() {
 # the user's own Android data.
 remove_system() {
     rm -f "$STAMP" "$CONFIG_DIGEST"
-    rm -f "$ANDROID_ENTRY_DEST" "$APPS_ENTRY_DEST" "$APK_ENTRY_DEST" "$MARKET_ENTRY_DEST"
+    rm -f "$ANDROID_ENTRY_DEST" "$APPS_ENTRY_DEST" "$SETTINGS_ENTRY_DEST" "$APK_ENTRY_DEST" "$MARKET_ENTRY_DEST"
     associations unset || echo "could not take Android's associations out of ${MIMEAPPS_DEST}" >&2
 
     step "Stopping Android"
