@@ -1,15 +1,15 @@
 [Desktop Entry]
 Type=Application
-Name=Android Apps
-Name[ru]=Приложения Android
-Name[uk]=Застосунки Android
-Name[be]=Прыкладанні Android
-Name[ka]=Android აპლიკაციები
-Name[hy]=Android հավելվածներ
-Comment=See, update and uninstall the apps in Android
-Comment[ru]=Посмотреть, обновить и удалить приложения в Android
+Name=Apps and Permissions
+Name[ru]=Приложения и разрешения
+Name[uk]=Застосунки та дозволи
+Name[be]=Прыкладанні і дазволы
+Name[ka]=აპლიკაციები და ნებართვები
+Name[hy]=Հավելվածներ և թույլտվություններ
+Comment=See Android's apps, change their permissions, update or uninstall them
+Comment[ru]=Приложения Android: разрешения, обновление и удаление
 Exec=waydroid app intent android.settings.MANAGE_APPLICATIONS_SETTINGS ""
 Icon=/usr/share/borshevik/waydroid/android-settings.png
 Terminal=false
 Categories=Settings;
-Keywords=android;apps;uninstall;
+Keywords=android;apps;permissions;uninstall;
