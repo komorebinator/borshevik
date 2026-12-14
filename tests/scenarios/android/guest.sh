@@ -586,6 +586,39 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     keyboard_applied russian >/dev/null
     choose_layout "[('xkb', 'us'), ('xkb', 'am')]" "[('xkb', 'am'), ('xkb', 'us')]"
     if got="$(keyboard_applied english_us)"; then ok keyboard-sync-unknown; else fail keyboard-sync-unknown "am chosen, english_us not applied: $got"; fi
+
+    # Neither hands anything to Android asleep: `waydroid prop set` would thaw the
+    # frozen container for an instant. What changed meanwhile reaches it as it wakes.
+    local events=/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events mark thaws
+    as_user gsettings set org.gnome.desktop.interface accent-color teal
+    as_user gsettings set org.gnome.desktop.interface color-scheme default
+    choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'us'), ('xkb', 'ru')]"
+    keyboard_applied english_us >/dev/null
+    theme_applied 2190a4 no >/dev/null
+    mark="$(wc -l </var/lib/waydroid/waydroid.log)"
+    waydroid container freeze >/dev/null 2>&1
+    # switched back and forth, as a user switches through a night: each a hand-over
+    # that would have thawed Android, and only the last to reach it
+    for current in ru us ru us ru; do
+        if [[ "$current" == ru ]]; then
+            choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'ru'), ('xkb', 'us')]"
+        else
+            choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'us'), ('xkb', 'ru')]"
+        fi
+        sleep 1
+    done
+    as_user gsettings set org.gnome.desktop.interface accent-color orange
+    sleep 1
+    as_user gsettings set org.gnome.desktop.interface accent-color purple
+    sleep 10
+    thaws="$(tail -n +$((mark + 1)) /var/lib/waydroid/waydroid.log | grep -c lxc-unfreeze)"
+    if grep -qx 'frozen 1' "$events" && [[ "$thaws" == 0 ]]; then ok sync-leaves-sleep
+    else fail sync-leaves-sleep "$(grep frozen "$events"), $thaws thaws since the freeze"; fi
+    waydroid container unfreeze >/dev/null 2>&1
+    if got="$(keyboard_applied russian)"; then ok keyboard-sync-asleep; else fail keyboard-sync-asleep "ru chosen asleep, russian not applied after waking: $got"; fi
+    if got="$(theme_applied 9141ac no)"; then ok theme-sync-asleep; else fail theme-sync-asleep "purple chosen asleep, not applied after waking: $got"; fi
+    as_user gsettings set org.gnome.desktop.interface accent-color "${accent//\'/}"
+    as_user gsettings set org.gnome.desktop.interface color-scheme "${scheme//\'/}"
     choose_layout "$sources" "$mru"
 
     # every package, not `waydroid app list`, which shows only those with a
