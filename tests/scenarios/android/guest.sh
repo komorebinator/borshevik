@@ -170,6 +170,14 @@ check_installed() { # suffix
 
     [[ -f "$ENTRY" && -f "$APPS_ENTRY" && -f "$SETTINGS_ENTRY" ]] && ok "entry$s" || fail "entry$s" "no $ENTRY, $APPS_ENTRY or $SETTINGS_ENTRY"
 
+    # an icon named by its path is in the image: a missing one leaves the entry blank in the grid
+    local entry icon missing=""
+    for entry in "$ENTRY" "$APPS_ENTRY" "$SETTINGS_ENTRY"; do
+        icon="$(sed -n 's/^Icon=//p' "$entry" 2>/dev/null | head -n 1)"
+        [[ "$icon" == /* && ! -s "$icon" ]] && missing+="$icon, named by $entry; "
+    done
+    [[ -z "$missing" ]] && ok "entry-icons$s" || fail "entry-icons$s" "$missing"
+
     # APKs open in the installer while Android is installed
     local apk_default
     apk_default="$(as_user xdg-mime query default "$APK_MIME" 2>&1)"
