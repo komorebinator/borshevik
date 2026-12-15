@@ -150,6 +150,24 @@ with open(path, "w") as f:
     fi
 }
 
+# Android's user services in tester's user manager: prints what differs from
+# `on` (enabled and running) or `off` (disabled and stopped), nothing when none does.
+session_sync_state() { # on | off
+    local unit state problems=""
+    for unit in borshevik-android-theme.service borshevik-android-keyboard.service borshevik-android-memory.service; do
+        state="$(as_user systemctl --user is-enabled "$unit" 2>&1)"
+        if [[ "$1" == on ]]; then
+            [[ "$state" == enabled ]] || problems+="$unit is $state; "
+            as_user systemctl --user is-active -q "$unit" \
+                || problems+="$unit not running: $(as_user journalctl --user -u "$unit" -o cat -n 2 --no-pager | tr '\n' ' '); "
+        else
+            [[ "$state" == disabled ]] || problems+="$unit is $state; "
+            as_user systemctl --user is-active -q "$unit" && problems+="$unit running; "
+        fi
+    done
+    echo -n "$problems"
+}
+
 # what an install must leave behind; used after both installs
 check_installed() { # suffix
     local s="$1" version bridge
@@ -281,8 +299,20 @@ for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v
     local status
     status="$(as_user "$CONTROL" config-status 2>&1)"
     [[ "$status" == current ]] && ok "config-current$s" || fail "config-current$s" "config-status answers '$status'"
+    # the same answer in every locale: the digest is written in the system's and
+    # compared in the asking user's, and collations order some names differently
+    local loc answers=""
+    for loc in C en_US.UTF-8; do answers+="$loc: $(LC_ALL=$loc as_user "$CONTROL" config-status 2>&1); "; done
+    [[ "$answers" == "C: current; en_US.UTF-8: current; " ]] && ok "config-current-any-locale$s" \
+        || fail "config-current-any-locale$s" "$answers"
     [[ "$(readlink /usr/local/bin/waydroid)" == "$LAUNCH" ]] && ok "launch-link$s" \
         || fail "launch-link$s" "/usr/local/bin/waydroid is '$(readlink /usr/local/bin/waydroid)', not a link to $LAUNCH"
+    # tester's session began before Android was installed, so the units' condition
+    # kept them stopped at login: the install enables them for every session and
+    # starts them in the session of whoever asked
+    local problems
+    problems="$(session_sync_state on)"
+    [[ -z "$problems" ]] && ok "session-sync$s" || fail "session-sync$s" "$problems"
 }
 
 # What remove's system part takes away, and a failed install too: prints what
@@ -291,6 +321,7 @@ system_part_gone() {
     local problems="" market_default
     [[ -e "$STAMP" ]] && problems+="stamp left; "
     [[ -e "$CONFIG_DIGEST" ]] && problems+="$CONFIG_DIGEST left; "
+    problems+="$(session_sync_state off)"
     [[ -e /var/lib/waydroid ]] && problems+="/var/lib/waydroid left; "
     [[ -e /var/lib/borshevik/waydroid-ota ]] && problems+="/var/lib/borshevik/waydroid-ota left; "
     [[ -e "$ENTRY" || -e "$APPS_ENTRY" || -e "$SETTINGS_ENTRY" ]] && problems+="an Android entry left; "
@@ -351,6 +382,7 @@ problems=""
 systemctl is-active -q "$TIMER" && problems+="$TIMER is active; "
 [[ "$(systemctl is-enabled "$CONTAINER" 2>&1)" == disabled ]] || problems+="$CONTAINER is $(systemctl is-enabled "$CONTAINER" 2>&1); "
 systemctl is-active -q "$CONTAINER" && problems+="$CONTAINER is active; "
+problems+="$(session_sync_state off)"
 [[ -e "$ENTRY" || -e "$APPS_ENTRY" || -e "$SETTINGS_ENTRY" ]] && problems+="an Android entry exists; "
 [[ -e "$APK_ENTRY" || -e "$MIMEAPPS" ]] && problems+="the APK entry or its mimeapps.list exists; "
 grep -qx 'NoDisplay=true' /usr/share/applications/Waydroid.desktop || problems+="the package's Waydroid entry is not hidden; "
@@ -405,7 +437,8 @@ operation_gone 60 || problems+="$OPERATION_UNIT still loaded after the install e
 [[ -z "$problems" ]] && ok install-cut-short || fail install-cut-short "$problems"
 
 # --- 4. install as the App Manager does --------------------------------------
-logged prepare "$MODULES" prepare android; rc=$?
+# through pkexec, which tells the install who asked
+logged prepare env PKEXEC_UID="$uid" "$MODULES" prepare android; rc=$?
 if [[ "$rc" -eq 0 ]] && grep -qx '::module android' "$logs/prepare.log" \
     && grep -qx '::result android ok' "$logs/prepare.log"; then
     ok modules-prepare
@@ -535,8 +568,8 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     [[ -z "$problems" ]] && ok android-distrusted-cas || fail android-distrusted-cas "$problems"
 
     # theme-sync hands Android GNOME's colours and the theme service applies
-    # them, also when the accent changes while Android runs. tester's session
-    # began before Android was installed, so its condition kept it stopped.
+    # them, also when the accent changes while Android runs. The install
+    # started it in tester's session (step 4).
     theme_applied() { # colour, night (yes|no)
         local palette night
         for _ in $(seq 30); do
@@ -555,7 +588,6 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     scheme="$(as_user gsettings get org.gnome.desktop.interface color-scheme)"
     as_user gsettings set org.gnome.desktop.interface accent-color blue
     as_user gsettings set org.gnome.desktop.interface color-scheme prefer-dark
-    as_user systemctl --user start borshevik-android-theme.service
     if got="$(theme_applied 3584e4 yes)"; then ok theme-sync; else fail theme-sync "blue and dark not applied: $got"; fi
     as_user gsettings set org.gnome.desktop.interface accent-color teal
     as_user gsettings set org.gnome.desktop.interface color-scheme default
@@ -586,7 +618,6 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     sources="$(as_user gsettings get org.gnome.desktop.input-sources sources)"
     mru="$(as_user gsettings get org.gnome.desktop.input-sources mru-sources)"
     choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'ru'), ('xkb', 'us')]"
-    as_user systemctl --user start borshevik-android-keyboard.service
     if got="$(keyboard_applied russian)"; then ok keyboard-sync; else fail keyboard-sync "ru chosen, russian not applied: $got"; fi
     choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'us'), ('xkb', 'ru')]"
     if got="$(keyboard_applied english_us)"; then ok keyboard-sync-switch; else fail keyboard-sync-switch "us chosen, english_us not applied: $got"; fi
@@ -800,9 +831,7 @@ while time.time() < end:
 android_shell() { timeout 20 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -v PATH=/system/bin:/system/xbin -- "$@"; }
 memory_guard_checks() {
     local events=/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events unit=borshevik-android-memory.service
-    # tester's session began before Android was installed, so its condition kept it stopped
-    as_user systemctl --user start "$unit"
-    sleep 2
+    # the install started it in tester's session (check_installed)
     if ! as_user systemctl --user is-active -q "$unit"; then
         fail memory-guard "$unit not running: $(as_user journalctl --user -u "$unit" -o cat -n 3 --no-pager | tr '\n' ' ')"
         return
@@ -997,6 +1026,41 @@ status="$(as_user "$CONTROL" config-status 2>&1)"
 systemctl unmask --runtime "$CONFIGURE" >/dev/null 2>&1
 stop_session
 
+# Android speaks the language of the user who starts it, from the launch on: each
+# launch in a language of its own, the wrapper taking it from its environment as
+# GNOME's apps have it, Android's language read from its running configuration.
+android_language() { waydroid shell -- cmd activity get-config 2>/dev/null | grep -m1 -o '^config: [a-z]*\(-r[A-Z]*\)\?' | cut -c 9-; }
+starts_since() { tail -n +$(($1 + 1)) /var/lib/waydroid/waydroid.log | grep -c '% lxc-start'; }
+launch_in() { # locale, name: Settings launched, and waited for to its end
+    in_user_manager env -u LC_ALL -u LC_MESSAGES LANG="$1" waydroid app launch com.android.settings \
+        </dev/null >"$logs/launch-language-$2.log" 2>&1
+}
+language_check() { # name, locale, Android's language expected, container starts expected (or any)
+    local mark rc got starts
+    stop_session
+    mark="$(wc -l </var/lib/waydroid/waydroid.log)"
+    launch_in "$2" "$1"; rc=$?
+    got="$(android_language)"; starts="$(starts_since "$mark")"
+    if [[ "$rc" -eq 0 && "$got" == "$3" && ( "$4" == any || "$starts" -eq "$4" ) ]]; then ok "language-$1 ($got)"
+    else fail "language-$1" "LANG=$2: exit $rc, Android in '$got' (expected $3), $starts container starts (expected $4): $(tail_of "launch-language-$1")"; fi
+}
+# English, over whatever the launches before left: restarted for it or not, as they did
+language_check first-start en_US.UTF-8 en-rUS any
+# the user's language switched: handed once booted, the container restarted once for it,
+# out of sight, before the app opens; borshevik-crash-watchdog not taking it for a crash
+crashes_before="$(wc -l <$home/.local/share/waydroid/data/borshevik/crash-restarts 2>/dev/null || echo 0)"
+language_check changed ru_RU.UTF-8 ru-rRU 2
+crashes_after="$(wc -l <$home/.local/share/waydroid/data/borshevik/crash-restarts 2>/dev/null || echo 0)"
+[[ "$crashes_after" == "$crashes_before" ]] && ok language-restart-no-crash \
+    || fail language-restart-no-crash "borshevik-crash-watchdog recorded the restart for the language as a crash"
+# French chosen inside Android, as its own settings store it: Russian again at the next
+# start, from the boot on, nothing restarting
+waydroid shell -- setprop persist.sys.locale fr-FR >/dev/null 2>&1
+language_check chosen-in-android ru_RU.UTF-8 ru-rRU 1
+# no locale: Android keeps the language it has
+language_check none C.UTF-8 ru-rRU 1
+stop_session
+
 nmcli device modify "$device" connection.metered "${metered_before:-unknown}" >/dev/null 2>&1
 
 # --- 10. upgrade -----------------------------------------------------------------
@@ -1118,7 +1182,7 @@ status="$(as_user "$CONTROL" config-status 2>&1)"
 [[ -z "$problems" ]] && ok remove || fail remove "$problems"
 
 # --- 12. install again, as the Image Manager does -----------------------------
-logged install "$CONTROL" install; rc=$?
+logged install env PKEXEC_UID="$uid" "$CONTROL" install; rc=$?
 [[ "$rc" -eq 0 ]] && ok reinstall || fail reinstall "exit $rc: $(tail_of install)"
 software_rendering_for_this_machine "-again"
 check_installed "-again"

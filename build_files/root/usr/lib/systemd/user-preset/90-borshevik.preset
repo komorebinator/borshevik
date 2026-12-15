@@ -1,6 +1,7 @@
 enable borshevik-app-manager-first-run.service
 enable borshevik-enable-new-extensions.service
 enable borshevik-kill-gnome-if-hung.timer
-enable borshevik-android-theme.service
-enable borshevik-android-keyboard.service
-enable borshevik-android-memory.service
+# Android's: borshevik-waydroid install enables them, and remove disables them.
+disable borshevik-android-theme.service
+disable borshevik-android-keyboard.service
+disable borshevik-android-memory.service

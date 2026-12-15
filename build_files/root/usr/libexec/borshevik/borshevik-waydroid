@@ -67,10 +67,13 @@ MARKET_ENTRY_SRC="${CONFIG_DIR}/borshevik-android-market.desktop"
 MARKET_ENTRY_DEST=/usr/local/share/applications/borshevik-android-market.desktop
 APK_MIME=application/vnd.android.package-archive
 UPDATE_TIMER=borshevik-waydroid-update.timer
-# The user services handing Android GNOME's colours and its keyboard layout.
+# The user services handing Android GNOME's colours and its keyboard layout, and
+# stopping a sleeping Android when memory runs short; enabled for every user
+# while Android is installed, and only then.
 THEME_SYNC=borshevik-android-theme.service
 KEYBOARD_SYNC=borshevik-android-keyboard.service
 MEMORY_GUARD=borshevik-android-memory.service
+SESSION_SYNC=("$THEME_SYNC" "$KEYBOARD_SYNC" "$MEMORY_GUARD")
 # An OTA channel listing only the images config.json approves, written from it
 # before every init and upgrade; Waydroid builds the files' paths from it.
 CHANNEL_DIR=/var/lib/borshevik/waydroid-ota
@@ -150,7 +153,9 @@ config_digest() {
     (
         cd "$CONFIG_DIR"
         python3 -c 'import json; c = json.load(open("config.json")); c.pop("images", None); print(json.dumps(c, sort_keys=True))'
-        find . -type f ! -path ./config.json -print0 | sort -z | xargs -0 -r sha256sum
+        # byte order whatever the locale: configure writes the digest in the system's,
+        # config-status compares in the asking user's
+        find . -type f ! -path ./config.json -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
     ) | sha256sum | cut -d' ' -f1
 }
 
@@ -593,6 +598,7 @@ cmd_install() {
     systemctl enable --now "$UPDATE_TIMER"
 
     install_entries
+    enable_session_sync
     write_config_digest
 
     mkdir -p "$(dirname "$STAMP")"
@@ -604,15 +610,29 @@ cmd_install() {
     step "Android ${version} is installed"
 }
 
-# The conditions of theme-sync, keyboard-sync and memory-guard kept them from starting in the
-# session of the user who installed Android, which began before the stamp
-# existed; start them there now.
+# theme-sync, keyboard-sync and memory-guard start with every GNOME session from
+# the next login on.
+enable_session_sync() {
+    systemctl --global enable "${SESSION_SYNC[@]}"
+}
+
+# The session of the user who installed Android began before the stamp existed,
+# so the units' condition kept them from starting there; start them there now.
 start_session_sync() {
     [[ -n "${PKEXEC_UID:-}" ]] || return 0
     local user
     user="$(getent passwd "$PKEXEC_UID" | cut -d: -f1)"
     [[ -n "$user" ]] || return 0
-    systemctl --user -M "${user}@" start "$THEME_SYNC" "$KEYBOARD_SYNC" "$MEMORY_GUARD" 2>/dev/null || true
+    systemctl --user -M "${user}@" start "${SESSION_SYNC[@]}" 2>/dev/null || true
+}
+
+# Off for every session to come, and stopped in each user manager running now.
+disable_session_sync() {
+    systemctl --global disable "${SESSION_SYNC[@]}" 2>/dev/null || true
+    local user
+    for user in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+        systemctl --user -M "${user}@" stop "${SESSION_SYNC[@]}" 2>/dev/null || true
+    done
 }
 
 cmd_upgrade() {
@@ -686,6 +706,8 @@ cmd_configure() {
     write_distrusted_cas
     apply_settings
     install_entries
+    # on a machine installed while the image's preset still enabled them
+    enable_session_sync
     waydroid upgrade -o
     write_lxc_config
     write_config_digest
@@ -700,6 +722,7 @@ remove_system() {
     associations unset || echo "could not take Android's associations out of ${MIMEAPPS_DEST}" >&2
 
     step "Stopping Android"
+    disable_session_sync
     systemctl disable --now "$UPDATE_TIMER" 2>/dev/null || true
     waydroid container stop 2>/dev/null || true
     systemctl disable --now waydroid-container.service 2>/dev/null || true

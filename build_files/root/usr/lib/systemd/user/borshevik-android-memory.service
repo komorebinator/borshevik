@@ -1,7 +1,9 @@
 [Unit]
 Description=Stop a sleeping Android when memory runs short
-# Only where Android is installed; borshevik-waydroid install starts it for the
-# user who installed it, whose session began before the stamp existed.
+# Only where Android is installed: borshevik-waydroid install enables it for every
+# user and starts it for the one who installed it, whose session began before the
+# stamp existed; remove disables it and stops it everywhere. The condition covers
+# what lies between.
 ConditionPathExists=/var/lib/borshevik/waydroid-installed
 # Never on graphical-session.target: holding it before gnome-session starts makes
 # gnome-session-init-worker abort the login ("A graphical session is already running").
