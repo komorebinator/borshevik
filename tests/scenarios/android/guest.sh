@@ -784,6 +784,44 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     fi
 }
 
+
+# memory-guard stops a sleeping Android when the machine runs short of memory and
+# leaves an awake one. The shortage is made by a process touching more memory, over
+# and over, than its scope's MemoryHigh lets it keep: it stalls on memory as a whole
+# machine short of it does, a full stall in /proc/pressure/memory.
+memory_pressure() { # seconds
+    systemd-run --scope --quiet -p MemoryHigh=150M -p MemorySwapMax=infinity python3 -c '
+import sys, time
+size = 1200 << 20; buf = bytearray(size); end = time.time() + int(sys.argv[1])
+while time.time() < end:
+    for i in range(0, size, 4096): buf[i] = (buf[i] + 1) & 255
+' "$1"
+}
+android_shell() { timeout 20 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -v PATH=/system/bin:/system/xbin -- "$@"; }
+memory_guard_checks() {
+    local events=/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events unit=borshevik-android-memory.service
+    # tester's session began before Android was installed, so its condition kept it stopped
+    as_user systemctl --user start "$unit"
+    sleep 2
+    if ! as_user systemctl --user is-active -q "$unit"; then
+        fail memory-guard "$unit not running: $(as_user journalctl --user -u "$unit" -o cat -n 3 --no-pager | tr '\n' ' ')"
+        return
+    fi
+    # awake: the screen kept on, so Android does not fall asleep by itself meanwhile
+    waydroid container unfreeze >/dev/null 2>&1
+    android_shell /system/bin/svc power stayon true >/dev/null 2>&1
+    memory_pressure 25
+    if session_running && grep -qx 'frozen 0' "$events"; then ok memory-guard-awake
+    else fail memory-guard-awake "under pressure while awake: $(grep frozen "$events" 2>/dev/null || echo no container), session $(session_running && echo running || echo gone)"; fi
+    android_shell /system/bin/svc power stayon false >/dev/null 2>&1
+    # asleep: stopped under the same pressure
+    waydroid container freeze >/dev/null 2>&1
+    memory_pressure 25
+    for _ in $(seq 10); do session_running || break; sleep 3; done
+    if session_running; then fail memory-guard-asleep "the session still runs after pressure while Android slept: $(as_user journalctl --user -u "$unit" -o cat -n 3 --no-pager | tr '\n' ' ')"
+    else ok memory-guard-asleep; fi
+}
+
 # --- 8. the update service's conditions ---------------------------------------
 # Each ExecCondition of the unit is run on its own, so the session condition is
 # tested whatever the machine's connection makes of the metered one.
@@ -803,6 +841,7 @@ if [[ "${#conditions[@]}" -eq 2 ]]; then
         eval "${conditions[1]}" && fail update-session-skip "the condition lets an upgrade run during a session" \
             || ok update-session-skip
         android_session_checks
+        memory_guard_checks
     else
         fail update-session-skip "no session after three minutes: $(tail -n 3 "$logs/session.log" | tr '\n' ' ')"
     fi

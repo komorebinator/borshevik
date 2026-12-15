@@ -3,3 +3,4 @@ enable borshevik-enable-new-extensions.service
 enable borshevik-kill-gnome-if-hung.timer
 enable borshevik-android-theme.service
 enable borshevik-android-keyboard.service
+enable borshevik-android-memory.service

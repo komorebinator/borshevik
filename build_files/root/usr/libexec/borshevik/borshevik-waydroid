@@ -70,6 +70,7 @@ UPDATE_TIMER=borshevik-waydroid-update.timer
 # The user services handing Android GNOME's colours and its keyboard layout.
 THEME_SYNC=borshevik-android-theme.service
 KEYBOARD_SYNC=borshevik-android-keyboard.service
+MEMORY_GUARD=borshevik-android-memory.service
 # An OTA channel listing only the images config.json approves, written from it
 # before every init and upgrade; Waydroid builds the files' paths from it.
 CHANNEL_DIR=/var/lib/borshevik/waydroid-ota
@@ -603,7 +604,7 @@ cmd_install() {
     step "Android ${version} is installed"
 }
 
-# The conditions of theme-sync and keyboard-sync kept them from starting in the
+# The conditions of theme-sync, keyboard-sync and memory-guard kept them from starting in the
 # session of the user who installed Android, which began before the stamp
 # existed; start them there now.
 start_session_sync() {
@@ -611,7 +612,7 @@ start_session_sync() {
     local user
     user="$(getent passwd "$PKEXEC_UID" | cut -d: -f1)"
     [[ -n "$user" ]] || return 0
-    systemctl --user -M "${user}@" start "$THEME_SYNC" "$KEYBOARD_SYNC" 2>/dev/null || true
+    systemctl --user -M "${user}@" start "$THEME_SYNC" "$KEYBOARD_SYNC" "$MEMORY_GUARD" 2>/dev/null || true
 }
 
 cmd_upgrade() {

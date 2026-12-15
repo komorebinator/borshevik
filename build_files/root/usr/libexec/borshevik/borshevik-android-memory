@@ -1,0 +1,51 @@
+#!/usr/bin/gjs -m
+// Stops a sleeping Android when the machine runs short of memory: frozen, it can
+// neither use nor give back the 2 GB or so it holds. Waits on a trigger of the
+// kernel's pressure stall information for the whole machine; an awake Android is
+// left alone. See @WaydroidApp#memory-guard in spec/.
+
+import Gio from "gi://Gio";
+import GLib from "gi://GLib";
+import GLibUnix from "gi://GLibUnix";
+
+const PRESSURE = "/proc/pressure/memory";
+// Every task not idle stalled on memory for 100 ms of a 2-second window, the level
+// GLib calls critical; any user may arm a window of a multiple of two seconds.
+// See @WaydroidApp#memory-guard#decisions#critical-pressure.
+const TRIGGER = "full 100000 2000000";
+const EVENTS = "/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events";
+
+function asleep() {
+  try {
+    const [, bytes] = GLib.file_get_contents(EVENTS);
+    return /^frozen 1$/m.test(new TextDecoder().decode(bytes));
+  } catch {
+    return false; // no container: Android is not running
+  }
+}
+
+let stopping = null; // the `waydroid session stop` under way, if any
+
+function onPressure() {
+  if (stopping || !asleep()) return;
+  print("memory is short and Android asleep: stopping Android");
+  stopping = Gio.Subprocess.new(["waydroid", "session", "stop"], Gio.SubprocessFlags.NONE);
+  stopping.wait_async(null, (proc) => {
+    if (!proc.get_successful()) print("waydroid session stop failed");
+    stopping = null;
+  });
+}
+
+// The trigger lives as long as the file stays open; the kernel signals it as
+// priority data, at most once per window.
+const stream = Gio.File.new_for_path(PRESSURE).open_readwrite(null);
+const output = stream.get_output_stream();
+output.write_all(new TextEncoder().encode(`${TRIGGER}\0`), null);
+output.flush(null);
+GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, output.get_fd(), GLib.IOCondition.PRI, () => {
+  onPressure();
+  return GLib.SOURCE_CONTINUE;
+});
+print(`waiting on ${PRESSURE}: ${TRIGGER}`);
+
+new GLib.MainLoop(null, false).run();
