@@ -51,4 +51,4 @@ references:
   - repository: https://github.com/komorebinator/borshevik-translate
     description: "Installed as a GNOME Shell extension via list.json; developed as its own Duckspec-managed project. Translates the selected text from a tray icon or Super+T, through translate-shell, which @ImageBuild#components#install-rpm-packages layers for it."
   - repository: https://github.com/komorebinator/borshevik-waydroid-indicator
-    description: "Installed as a GNOME Shell extension via list.json; developed as its own Duckspec-managed project. Shows Android in the top bar while it runs — busy or running, not while it sleeps — and is the one sign that Android is starting while @WaydroidApp#components#launch starts it out of sight."
+    description: "Installed as a GNOME Shell extension via list.json; developed as its own Duckspec-managed project. Shows Android in the top bar while it runs — busy, running or asleep, a crescent moon in its icon then — and is the one sign that Android is starting while @WaydroidApp#components#launch starts it out of sight."
