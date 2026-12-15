@@ -69,7 +69,7 @@ done < <(find build_files/root/usr/share/applications build_files/root/usr/share
 # gnome-session then aborts the login ("A graphical session is already running!").
 echo "user units"
 USER_UNITS=build_files/root/usr/lib/systemd/user
-for f in "$USER_UNITS"/*.service "$USER_UNITS"/*.timer; do
+for f in "$USER_UNITS"/*.service "$USER_UNITS"/*.timer "$USER_UNITS"/*.path "$USER_UNITS"/*.target; do
     if out="$(python3 - "$f" "$USER_UNITS" <<'PY'
 import configparser, glob, os, re, sys
 
@@ -102,9 +102,19 @@ started_by_timer = any(
     for t in glob.glob(os.path.join(units_dir, "*.timer"))
 ) if name.endswith(".service") else False
 
+# a unit a path unit here starts, or a target here wants, is started by it, and is
+# ordered after the session and part of it, but not wanted by it
+started_by_unit = any(
+    values(read(p), "Path", "Unit") == [name] for p in glob.glob(os.path.join(units_dir, "*.path"))
+) or any(
+    name in values(read(t), "Unit", "Wants") for t in glob.glob(os.path.join(units_dir, "*.target"))
+)
+
 target = "gnome-session@gnome.target"
 if not started_by_timer:
     needed = ["PartOf", "WantedBy"] if name.endswith(".timer") else ["After", "PartOf", "WantedBy"]
+    if started_by_unit:
+        needed.remove("WantedBy")
     for key in needed:
         section = "Install" if key == "WantedBy" else "Unit"
         if target not in values(unit, section, key):

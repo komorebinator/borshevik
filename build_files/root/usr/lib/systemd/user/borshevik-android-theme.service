@@ -1,19 +1,12 @@
 [Unit]
 Description=Keep Android's colours those of GNOME
-# Only where Android is installed: borshevik-waydroid install enables it for every
-# user and starts it for the one who installed it, whose session began before the
-# stamp existed; remove disables it and stops it everywhere. The condition covers
-# what lies between.
+# Only where Android is installed: started by borshevik-android.target, which
+# borshevik-android.path starts once the stamp is there, and stopped with it.
 ConditionPathExists=/var/lib/borshevik/waydroid-installed
-# Never on graphical-session.target: holding it before gnome-session starts makes
-# gnome-session-init-worker abort the login ("A graphical session is already running").
 After=gnome-session@gnome.target
-PartOf=gnome-session@gnome.target
+PartOf=gnome-session@gnome.target borshevik-android.target
 
 [Service]
 ExecStart=/usr/libexec/borshevik/borshevik-android-theme
 Restart=on-failure
 TimeoutStopSec=5
-
-[Install]
-WantedBy=gnome-session@gnome.target

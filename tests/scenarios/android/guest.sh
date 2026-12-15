@@ -150,18 +150,28 @@ with open(path, "w") as f:
     fi
 }
 
-# Android's user services in tester's user manager: prints what differs from
-# `on` (enabled and running) or `off` (disabled and stopped), nothing when none does.
+# Android's user services in tester's user manager, beside the path unit that starts
+# them, which is on in every GNOME session: prints what differs from `on` (running)
+# or `off` (stopped), nothing when none does. A start the path unit set off is given
+# a few seconds.
+SESSION_PATH=borshevik-android.path
+SESSION_UNITS=(borshevik-android-theme.service borshevik-android-keyboard.service borshevik-android-memory.service)
 session_sync_state() { # on | off
-    local unit state problems=""
-    for unit in borshevik-android-theme.service borshevik-android-keyboard.service borshevik-android-memory.service; do
-        state="$(as_user systemctl --user is-enabled "$unit" 2>&1)"
+    local unit problems="" state
+    state="$(as_user systemctl --user is-enabled "$SESSION_PATH" 2>&1)"
+    [[ "$state" == enabled ]] || problems+="$SESSION_PATH is $state; "
+    as_user systemctl --user is-active -q "$SESSION_PATH" || problems+="$SESSION_PATH not active; "
+    if [[ "$1" == on ]]; then
+        for _ in $(seq 10); do
+            as_user systemctl --user is-active -q "${SESSION_UNITS[@]}" && break
+            sleep 1
+        done
+    fi
+    for unit in "${SESSION_UNITS[@]}"; do
         if [[ "$1" == on ]]; then
-            [[ "$state" == enabled ]] || problems+="$unit is $state; "
             as_user systemctl --user is-active -q "$unit" \
                 || problems+="$unit not running: $(as_user journalctl --user -u "$unit" -o cat -n 2 --no-pager | tr '\n' ' '); "
         else
-            [[ "$state" == disabled ]] || problems+="$unit is $state; "
             as_user systemctl --user is-active -q "$unit" && problems+="$unit running; "
         fi
     done
@@ -307,12 +317,22 @@ for k, v in json.load(open(sys.argv[1])).get("lxc", {}).items(): print(f"{k}\t{v
         || fail "config-current-any-locale$s" "$answers"
     [[ "$(readlink /usr/local/bin/waydroid)" == "$LAUNCH" ]] && ok "launch-link$s" \
         || fail "launch-link$s" "/usr/local/bin/waydroid is '$(readlink /usr/local/bin/waydroid)', not a link to $LAUNCH"
-    # tester's session began before Android was installed, so the units' condition
-    # kept them stopped at login: the install enables them for every session and
-    # starts them in the session of whoever asked
+    # tester's session began before Android was installed: the path unit started
+    # the services there as the stamp appeared
     local problems
     problems="$(session_sync_state on)"
     [[ -z "$problems" ]] && ok "session-sync$s" || fail "session-sync$s" "$problems"
+    # and at a login with Android installed, as after an update: the path unit and
+    # the services stopped, then GNOME's session target started again, as a login
+    # starts it, which starts what it wants that is not running
+    as_user systemctl --user stop "$SESSION_PATH" borshevik-android.target
+    local running
+    running="$(as_user systemctl --user is-active "${SESSION_UNITS[@]}" | grep -cx active)"
+    problems=""
+    [[ "$running" -eq 0 ]] || problems="$running of the services still running after the stop; "
+    as_user systemctl --user start gnome-session@gnome.target
+    problems+="$(session_sync_state on)"
+    [[ -z "$problems" ]] && ok "session-sync-at-login$s" || fail "session-sync-at-login$s" "$problems"
 }
 
 # What remove's system part takes away, and a failed install too: prints what

@@ -1,0 +1,7 @@
+[Unit]
+Description=Android's user services
+# Started by borshevik-android.path; borshevik-waydroid remove stops it, and the
+# services with it, in every session open then.
+Wants=borshevik-android-theme.service borshevik-android-keyboard.service borshevik-android-memory.service
+After=gnome-session@gnome.target
+PartOf=gnome-session@gnome.target
