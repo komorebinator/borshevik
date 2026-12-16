@@ -979,12 +979,25 @@ else
     fail configure-while-running "start exit $rc, config-status '$status', lxc-start $lxc_before then $lxc_after"
 fi
 
-# every other command, and these with a session running, are Waydroid's own
+# every other command, and these with a session running, are Waydroid's own: the same
+# output and exit status through the wrapper as directly. Output only: Waydroid's binder
+# library writes to the error output whenever it reconnects, kept in the log instead. A
+# pair may differ while Android, booted a minute ago, still changes its packages, so a
+# pair is taken again, up to three times; the wrapper changing what Waydroid prints would
+# differ every time, and the last pair is kept for a look.
 problems=""
 for cmd in "status" "app list"; do
-    through="$(as_user waydroid $cmd 2>&1; echo "exit $?")"
-    direct="$(as_user /usr/bin/waydroid $cmd 2>&1; echo "exit $?")"
-    [[ "$through" == "$direct" ]] || problems+="waydroid $cmd differs through the wrapper; "
+    name="hands-over-${cmd// /-}"
+    for attempt in 1 2 3; do
+        through="$(as_user waydroid $cmd 2>>"$logs/$name.err"; echo "exit $?")"
+        direct="$(as_user /usr/bin/waydroid $cmd 2>>"$logs/$name.err"; echo "exit $?")"
+        [[ "$through" == "$direct" ]] && break
+        echo "attempt $attempt differs" >>"$logs/$name.err"
+    done
+    if [[ "$through" != "$direct" ]]; then
+        problems+="waydroid $cmd differs through the wrapper, three times (see $name.diff); "
+        diff <(echo "$through") <(echo "$direct") >"$logs/$name.diff"
+    fi
 done
 since="$(date '+%Y-%m-%d %H:%M:%S')"
 in_user_manager waydroid app launch com.android.settings </dev/null >>"$logs/launches.log" 2>&1
