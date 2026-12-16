@@ -1050,29 +1050,54 @@ stop_session
 # launch in a language of its own, the wrapper taking it from its environment as
 # GNOME's apps have it, Android's language read from its running configuration.
 android_language() { waydroid shell -- cmd activity get-config 2>/dev/null | grep -m1 -o '^config: [a-z]*\(-r[A-Z]*\)\?' | cut -c 9-; }
-starts_since() { tail -n +$(($1 + 1)) /var/lib/waydroid/waydroid.log | grep -c '% lxc-start'; }
+# Sessions started since a line of Waydroid's log: the wrapper's restart for the language
+# is a session of its own, where borshevik-crash-watchdog's restart of the container is not.
+sessions_since() { tail -n +$(($1 + 1)) /var/lib/waydroid/waydroid.log | grep -c 'Starting up container for a new session'; }
+# The watchdog's restarts since a line of the log, and the aborts of Waydroid's hwcomposer at
+# start (waydroid/waydroid#2085) since a mark file: every boot of the test machine risks one,
+# the language's restart among them, and it leaves its tombstone before SurfaceFlinger and
+# zygote fall with it and the watchdog restarts the container. Found by time, not counted:
+# Android keeps 50 tombstones and overwrites the oldest.
+watchdog_restarts_since() { tail -n +$(($1 + 1)) /var/lib/waydroid/waydroid.log | grep -c 'Received transaction: 4'; }
+tombstones="$home/.local/share/waydroid/data/tombstones"
+hwcomposer_aborts_since() {
+    find "$tombstones" -maxdepth 1 -name 'tombstone_[0-9][0-9]' -newer "$1" -print0 2>/dev/null \
+        | xargs -0 -r grep -l 'Binder threadpool cannot be shrunk after starting' | wc -l
+}
 launch_in() { # locale, name: Settings launched, and waited for to its end
     in_user_manager env -u LC_ALL -u LC_MESSAGES LANG="$1" waydroid app launch com.android.settings \
         </dev/null >"$logs/launch-language-$2.log" 2>&1
 }
-language_check() { # name, locale, Android's language expected, container starts expected (or any)
-    local mark rc got starts
+language_check() { # name, locale, Android's language expected, sessions expected (or any)
+    local mark rc got sessions restarts aborts note=""
     stop_session
-    mark="$(wc -l </var/lib/waydroid/waydroid.log)"
+    mark="$(wc -l </var/lib/waydroid/waydroid.log)"; touch "$logs/language-$1.mark"
     launch_in "$2" "$1"; rc=$?
-    got="$(android_language)"; starts="$(starts_since "$mark")"
-    if [[ "$rc" -eq 0 && "$got" == "$3" && ( "$4" == any || "$starts" -eq "$4" ) ]]; then ok "language-$1 ($got)"
-    else fail "language-$1" "LANG=$2: exit $rc, Android in '$got' (expected $3), $starts container starts (expected $4): $(tail_of "launch-language-$1")"; fi
+    got="$(android_language)"; sessions="$(sessions_since "$mark")"
+    restarts="$(watchdog_restarts_since "$mark")"; aborts="$(hwcomposer_aborts_since "$logs/language-$1.mark")"
+    (( restarts )) && note="; the watchdog restarted the container $restarts time(s), the hwcomposer having aborted at start $aborts time(s), waydroid/waydroid#2085"
+    if [[ "$rc" -eq 0 && "$got" == "$3" && ( "$4" == any || "$sessions" -eq "$4" ) && "$restarts" -le "$aborts" ]]; then
+        ok "language-$1 ($got$note)"
+    else
+        fail "language-$1" "LANG=$2: exit $rc, Android in '$got' (expected $3), $sessions sessions (expected $4)$note: $(tail_of "launch-language-$1")"
+        # for the next look: Waydroid's log since the mark, and what crashed inside Android
+        tail -n +$((mark + 1)) /var/lib/waydroid/waydroid.log >"$logs/language-$1-waydroid.log"
+        find "$tombstones" -maxdepth 1 -name 'tombstone_[0-9][0-9]' -newer "$logs/language-$1.mark" 2>/dev/null \
+            | while read -r t; do echo "$(stat -c %y "$t") $(basename "$t"): $(grep -m1 '^Cmdline:' "$t") | $(grep -m1 '^Abort message' "$t")"; done \
+            >"$logs/language-$1-tombstones.txt"
+    fi
 }
 # English, over whatever the launches before left: restarted for it or not, as they did
 language_check first-start en_US.UTF-8 en-rUS any
-# the user's language switched: handed once booted, the container restarted once for it,
-# out of sight, before the app opens; borshevik-crash-watchdog not taking it for a crash
-crashes_before="$(wc -l <$home/.local/share/waydroid/data/borshevik/crash-restarts 2>/dev/null || echo 0)"
+# the user's language switched: handed once booted, the session restarted once for it,
+# out of sight, before the app opens; borshevik-crash-watchdog recording no crash but the
+# hwcomposer's aborts at start
+crashes_before="$(cat $home/.local/share/waydroid/data/borshevik/crash-restarts 2>/dev/null | wc -l)"
 language_check changed ru_RU.UTF-8 ru-rRU 2
-crashes_after="$(wc -l <$home/.local/share/waydroid/data/borshevik/crash-restarts 2>/dev/null || echo 0)"
-[[ "$crashes_after" == "$crashes_before" ]] && ok language-restart-no-crash \
-    || fail language-restart-no-crash "borshevik-crash-watchdog recorded the restart for the language as a crash"
+crashes_after="$(cat $home/.local/share/waydroid/data/borshevik/crash-restarts 2>/dev/null | wc -l)"
+aborts="$(hwcomposer_aborts_since "$logs/language-changed.mark")"
+[[ "$((crashes_after - crashes_before))" -le "$aborts" ]] && ok language-restart-no-crash \
+    || fail language-restart-no-crash "borshevik-crash-watchdog recorded $((crashes_after - crashes_before)) crash(es) while the language changed, the hwcomposer having aborted at start $aborts time(s)"
 # French chosen inside Android, as its own settings store it: Russian again at the next
 # start, from the boot on, nothing restarting
 waydroid shell -- setprop persist.sys.locale fr-FR >/dev/null 2>&1
