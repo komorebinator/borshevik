@@ -648,7 +648,10 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
 
     # Neither hands anything to Android asleep: `waydroid prop set` would thaw the
     # frozen container for an instant. What changed meanwhile reaches it as it wakes.
+    # memory-guard is stopped meanwhile: it stops a sleeping Android whenever memory runs
+    # short, which a blip in the test machine can make, and has checks of its own below.
     local events=/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events mark thaws
+    as_user systemctl --user stop borshevik-android-memory.service
     as_user gsettings set org.gnome.desktop.interface accent-color teal
     as_user gsettings set org.gnome.desktop.interface color-scheme default
     choose_layout "[('xkb', 'us'), ('xkb', 'ru')]" "[('xkb', 'us'), ('xkb', 'ru')]"
@@ -676,6 +679,7 @@ for ns, kv in json.load(open(sys.argv[1])).get("android_settings", {}).items():
     waydroid container unfreeze >/dev/null 2>&1
     if got="$(keyboard_applied russian)"; then ok keyboard-sync-asleep; else fail keyboard-sync-asleep "ru chosen asleep, russian not applied after waking: $got"; fi
     if got="$(theme_applied 9141ac no)"; then ok theme-sync-asleep; else fail theme-sync-asleep "purple chosen asleep, not applied after waking: $got"; fi
+    as_user systemctl --user start borshevik-android-memory.service
     as_user gsettings set org.gnome.desktop.interface accent-color "${accent//\'/}"
     as_user gsettings set org.gnome.desktop.interface color-scheme "${scheme//\'/}"
     choose_layout "$sources" "$mru"
@@ -980,25 +984,16 @@ else
 fi
 
 # every other command, and these with a session running, are Waydroid's own: the same
-# output and exit status through the wrapper as directly. Output only: Waydroid's binder
-# library writes to the error output whenever it reconnects, kept in the log instead. A
-# pair may differ while Android, booted a minute ago, still changes its packages, so a
-# pair is taken again, up to three times; the wrapper changing what Waydroid prints would
-# differ every time, and the last pair is kept for a look.
+# output and exit status through the wrapper as directly, for a command that asks the
+# running Android and answers the same every time. Not `app list`: Google's Restore app
+# shows and hides its launcher entry in the first minutes after a boot, so two lists a
+# second apart can differ; nor `status`, whose container state and address change with
+# Android's sleep and network.
 problems=""
-for cmd in "status" "app list"; do
-    name="hands-over-${cmd// /-}"
-    for attempt in 1 2 3; do
-        through="$(as_user waydroid $cmd 2>>"$logs/$name.err"; echo "exit $?")"
-        direct="$(as_user /usr/bin/waydroid $cmd 2>>"$logs/$name.err"; echo "exit $?")"
-        [[ "$through" == "$direct" ]] && break
-        echo "attempt $attempt differs" >>"$logs/$name.err"
-    done
-    if [[ "$through" != "$direct" ]]; then
-        problems+="waydroid $cmd differs through the wrapper, three times (see $name.diff); "
-        diff <(echo "$through") <(echo "$direct") >"$logs/$name.diff"
-    fi
-done
+through="$(as_user waydroid prop get ro.build.version.release 2>&1; echo "exit $?")"
+direct="$(as_user /usr/bin/waydroid prop get ro.build.version.release 2>&1; echo "exit $?")"
+[[ "$through" == "$direct" && "$direct" == "$(cat "$STAMP")"$'\nexit 0' ]] \
+    || problems+="waydroid prop get gave '$through' through the wrapper, '$direct' directly, Android being $(cat "$STAMP"); "
 since="$(date '+%Y-%m-%d %H:%M:%S')"
 in_user_manager waydroid app launch com.android.settings </dev/null >>"$logs/launches.log" 2>&1
 sleep 10
@@ -1230,6 +1225,12 @@ else
 fi
 
 # --- 11. remove as the Image Manager does, for tester ------------------------------
+# for a look afterwards: Waydroid's log, which remove deletes, and what Android's user
+# services said, memory-guard's stops among it
+cp /var/lib/waydroid/waydroid.log "$logs/waydroid.log" 2>/dev/null
+# by field: --user-unit, run as root, matches root's own user units
+journalctl _SYSTEMD_USER_UNIT=borshevik-android-memory.service _SYSTEMD_USER_UNIT=borshevik-android-theme.service \
+    _SYSTEMD_USER_UNIT=borshevik-android-keyboard.service -o short-iso --no-pager >"$logs/android-services.journal" 2>&1
 logged remove env PKEXEC_UID="$uid" "$CONTROL" remove; rc=$?
 problems="$(system_part_gone)"
 [[ "$rc" -eq 0 ]] || problems+="exit $rc: $(tail_of remove); "
