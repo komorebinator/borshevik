@@ -13,6 +13,15 @@ build_files/root/usr/share/applications/waydroid.market.desktop
 build_files/root/usr/bin/borshevik-apk-install
 build_files/root/usr/libexec/borshevik/borshevik-android-theme
 build_files/root/usr/lib/systemd/user/borshevik-android-theme.service
+build_files/root/usr/libexec/borshevik/borshevik-android-keyboard
+build_files/root/usr/lib/systemd/user/borshevik-android-keyboard.service
+build_files/root/usr/libexec/borshevik/borshevik-android-memory
+build_files/root/usr/lib/systemd/user/borshevik-android-memory.service
+build_files/root/usr/lib/systemd/user/borshevik-android.path
+build_files/root/usr/lib/systemd/user/borshevik-android.target
+# where the image enables the path unit
+build_files/root/usr/lib/systemd/user-preset/90-borshevik.preset
+build_files/scripts/enable-services.sh
 build_files/scripts/install-waydroid-script.sh
 # where the image's MIME cache is rebuilt after the package entries are replaced
 build_files/scripts/finalize-image.sh
@@ -20,3 +29,9 @@ build_files/scripts/finalize-image.sh
 build_files/scripts/install-rpm-packages.sh
 build_files/root/usr/share/borshevik-image-manager/waydroid.js
 tests/scenarios/android/**
+# launch: the wrapper on PATH, its link, and the unit and rule it applies the
+# configuration through
+build_files/root/usr/libexec/borshevik/borshevik-waydroid-launch
+build_files/root/usr/lib/tmpfiles.d/borshevik-waydroid.conf
+build_files/root/usr/lib/systemd/system/borshevik-waydroid-configure.service
+build_files/root/usr/share/polkit-1/rules.d/50-borshevik-waydroid-configure.rules

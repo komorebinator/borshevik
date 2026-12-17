@@ -1,0 +1,8 @@
+service borshevik_defaults /system/bin/sh /system/etc/borshevik-defaults.sh
+    user root
+    group root
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start borshevik_defaults

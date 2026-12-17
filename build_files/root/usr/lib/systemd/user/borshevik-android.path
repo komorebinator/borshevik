@@ -1,0 +1,15 @@
+[Unit]
+Description=Start Android's user services where Android is installed
+# In every GNOME session, from the login on: the stamp is there at login, or appears
+# when borshevik-waydroid install finishes, in every session open then.
+# Never on graphical-session.target: holding it before gnome-session starts makes
+# gnome-session-init-worker abort the login ("A graphical session is already running").
+After=gnome-session@gnome.target
+PartOf=gnome-session@gnome.target
+
+[Path]
+PathExists=/var/lib/borshevik/waydroid-installed
+Unit=borshevik-android.target
+
+[Install]
+WantedBy=gnome-session@gnome.target

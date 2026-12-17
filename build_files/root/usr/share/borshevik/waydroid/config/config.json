@@ -40,10 +40,6 @@
       "sha256": "d7a7a0fb5d7e2731d771e9484ebcdef71d5f0c3e0a2948782bc83ee0ea699ef4"
     }
   ],
-  "software_rendering": {
-    "ro.hardware.gralloc": "default",
-    "ro.hardware.egl": "swiftshader"
-  },
   "lxc": {
     "lxc.mount.auto": "cgroup:rw sys:ro proc"
   }

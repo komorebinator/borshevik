@@ -1,0 +1,4 @@
+# Android's stored properties are loaded by now, and zygote not yet started: the
+# framework reads the language as it starts.
+on post-fs-data
+    exec - root root -- /system/bin/sh /system/etc/borshevik-locale.sh

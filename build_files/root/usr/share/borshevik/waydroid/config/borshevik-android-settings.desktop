@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Android Settings
+Name[ru]=Настройки Android
+Name[uk]=Налаштування Android
+Name[be]=Налады Android
+Name[ka]=Android-ის პარამეტრები
+Name[hy]=Android-ի կարգավորումներ
+Comment=Android's own settings
+Comment[ru]=Собственные настройки Android
+Exec=waydroid app launch com.android.settings
+Icon=/usr/share/borshevik/waydroid/android-settings.png
+Terminal=false
+Categories=Settings;
+Keywords=android;settings;

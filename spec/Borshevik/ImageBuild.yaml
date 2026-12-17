@@ -270,7 +270,14 @@ components:
     src: build_files/scripts/cleanup.sh
     functions:
       - id: run
-        description: Removes Firefox, toolbox, GNOME Classic and nvtop; every GNOME Shell extension RPM the base image brings, the image's extensions coming from @GnomeExtensions instead; GNOME Software's DKMS helper and DNF5 plugin; and disables flatpak-add-fedora-repos.service, leaving Flathub as the only Flatpak remote.
+        description: Removes Firefox and its langpacks, toolbox, GNOME Classic and nvtop — those of them the base image has, since `rpm-ostree override remove` fails on any it does not, and the base drops one now and then (decisions#only-installed); every GNOME Shell extension RPM the base image brings, the image's extensions coming from @GnomeExtensions instead; GNOME Software's DKMS helper and DNF5 plugin; and disables flatpak-add-fedora-repos.service, leaving Flathub as the only Flatpak remote.
+        decisions:
+          - id: only-installed
+            description: "The packages to remove are those of the list the base image has installed, asked of rpm first, the way the GNOME Shell extension RPMs already were: the base drops one now and then, and `rpm-ostree override remove` refuses the whole list over one it does not find."
+            rejected:
+              - "Removing the list by name, as before: on 2026-12-15 uBlue moved silverblue-main to the Fedora Remix atomic desktop images (quay.io/fedora-remix-atomic-desktops-preview, ublue-os/main#3187), which ship neither Firefox nor Toolbox — uBlue put Toolbox back the next day (ublue-os/main#3188) — and every base build failed from then on ('No installed package matches firefox')"
+            by: author
+            date: 2026-12-17
   - id: os-info
     type: "@Script"
     description: Appends per-build identity to /usr/lib/os-release; the branding itself comes from @SystemConfig#components#os-release.

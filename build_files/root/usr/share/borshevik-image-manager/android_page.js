@@ -13,8 +13,7 @@ import {
   CONTROL,
   UPDATE_TIMER,
   isInstalled,
-  busyOperation,
-  operations,
+  watchOperation,
   readImage,
   checkForUpdate,
   googleStatus,
@@ -26,8 +25,6 @@ import { runCommandCapture, formatUptime } from './util.js';
 
 // Google's page for registering a device it has not certified.
 const REGISTRATION_URL = 'https://www.google.com/android/uncertified';
-// How often the tab looks again while an operation started elsewhere runs.
-const BUSY_POLL_S = 3;
 // How often the tab reads Android's running state while it is shown.
 const RUNTIME_POLL_S = 5;
 
@@ -47,37 +44,52 @@ class AndroidPage extends Adw.Bin {
       vendorTime: null,
       runtime: { state: 'stopped', uptime: null },
       signedInLocally: null,
-      check: { phase: 'idle', downloadSize: null, message: '' },
+      check: { phase: 'idle', downloadSize: null, images: false, configOutdated: false, message: '' },
       autoUpdates: { enabled: null, busy: false },
       softwareRendering: false,
       google: { phase: 'hidden', id: null, signedIn: null, message: '' }
     };
     this._autoUpdatesGuard = false;
-    this._busyPoll = 0;
     this._runtimeTick = 0;
     this._runtimeAt = 0;
-    this._seenOperation = null;
+    // The operation changing Android as systemd last said, here or elsewhere;
+    // whether one began or ended since the state was last read; whether one
+    // ended since then; and whether the tab runs one itself just now.
+    this._operation = null;
+    this._stale = false;
+    this._operationEnded = false;
+    this._running = false;
 
     this._build();
+    this._stopOperationWatch = watchOperation((operation) => this._onOperation(operation));
     // Android's running state ticks while the tab is on screen, and only then.
     this.connect('map', () => this._startRuntimeTick());
     this.connect('unmap', () => this._stopRuntimeTick());
     this.connect('destroy', () => {
-      this._stopBusyPoll();
+      this._stopOperationWatch();
       this._stopRuntimeTick();
     });
   }
 
-  // Called each time the tab is shown; reads the state the first time, again
-  // after every operation, and whenever an operation started elsewhere has
-  // begun or ended since the tab last looked — one may have begun and ended
-  // unseen, which the busy file's record of the last one tells.
+  // Called each time the tab is shown; reads the state the first time, and
+  // again when an operation began or ended while the tab was not looking.
   activate() {
-    const ops = operations();
-    if (this._loaded && ops.busy === this._android.busy && ops.last === this._seenOperation)
+    if (this._loaded && !this._stale)
       return;
     this._loaded = true;
     this._refresh().catch((e) => logError(e, 'Android state refresh failed'));
+  }
+
+  // An operation began or ended, here or elsewhere. Read at once while the tab
+  // is shown, except while it runs one itself, which reads when it is over;
+  // otherwise when it is next shown.
+  _onOperation(operation) {
+    if (this._operation && !operation)
+      this._operationEnded = true;
+    this._operation = operation;
+    this._stale = true;
+    if (this._loaded && !this._running && this.get_mapped())
+      this._refresh().catch((e) => logError(e, 'Android state refresh failed'));
   }
 
   _build() {
@@ -94,10 +106,20 @@ class AndroidPage extends Adw.Bin {
     });
 
     // The waydroid icon comes with the waydroid package; fall back to a stock
-    // one wherever it is missing rather than show a broken image.
+    // one wherever it is missing rather than show a broken image. Asked of the
+    // theme, not left to a ThemedIcon name list, which GTK resolves theme by
+    // theme and so finds Adwaita's phone before hicolor's waydroid
+    // (android-page#decisions#icon-by-lookup in spec/).
+    const display = Gdk.Display.get_default();
+    const hasWaydroidIcon = display !== null
+      && Gtk.IconTheme.get_for_display(display).has_icon('waydroid');
+    // The same size and gap to the title as the System tab's logo (124 px,
+    // 18 px: the box's spacing plus this margin), so switching tabs moves
+    // neither the picture nor the title.
     const icon = new Gtk.Image({
-      gicon: Gio.ThemedIcon.new_from_names(['waydroid', 'phone-symbolic']),
-      pixel_size: 96,
+      icon_name: hasWaydroidIcon ? 'waydroid' : 'phone-symbolic',
+      pixel_size: 124,
+      margin_bottom: 2,
       halign: Gtk.Align.CENTER
     });
     box.append(icon);
@@ -291,19 +313,17 @@ class AndroidPage extends Adw.Bin {
   }
 
   async _refresh() {
-    this._android.busy = busyOperation();
+    this._stale = false;
+    this._android.busy = this._operation;
     if (this._android.busy) {
       this._applyState();
-      this._startBusyPoll();
       return;
     }
-    // Any operation since the tab last looked, here or elsewhere, ends the
-    // Google ID shown: an install brings a new one, and only the last operation
-    // is known — an install followed by an upgrade shows as the upgrade.
-    const last = operations().last;
-    if (last !== this._seenOperation)
+    // Any operation ended since the tab last looked, here or elsewhere, ends
+    // the Google ID shown: an install brings a new one.
+    if (this._operationEnded)
       this._android.google = { phase: 'hidden', id: null, signedIn: null, message: '' };
-    this._seenOperation = last;
+    this._operationEnded = false;
     const state = isInstalled();
     const image = state.installed ? readImage() : null;
     this._android.installed = state.installed;
@@ -336,6 +356,7 @@ class AndroidPage extends Adw.Bin {
       this._busyLabel.set_label(i18n.t({
         install: 'android_busy_install',
         upgrade: 'android_busy_upgrade',
+        configure: 'android_busy_upgrade',
         remove: 'android_busy_remove'
       }[a.busy]));
       this._metaLabel.visible = false;
@@ -386,7 +407,10 @@ class AndroidPage extends Adw.Bin {
     this._primaryButton.set_label(phase === 'available' ? i18n.t('primary_update') : i18n.t('primary_check'));
 
     let status = '';
-    if (phase === 'available') {
+    if (phase === 'available' && !a.check.images) {
+      // Only the configuration: nothing to download.
+      status = i18n.t('updates_available');
+    } else if (phase === 'available') {
       const size = a.check.downloadSize || i18n.t('unknown');
       status = `${i18n.t('updates_available')} ${i18n.t('download_size')}: ${size}.`;
     } else if (phase === 'no_updates') {
@@ -398,41 +422,22 @@ class AndroidPage extends Adw.Bin {
   }
 
   async _check() {
-    this._android.check = { phase: 'checking', downloadSize: null, message: '' };
+    this._android.check = { phase: 'checking', downloadSize: null, images: false, configOutdated: false, message: '' };
     this._applyState();
     try {
       const res = await checkForUpdate(readImage());
       this._android.check = {
         phase: res.available ? 'available' : 'no_updates',
         downloadSize: res.downloadSize,
+        images: res.images,
+        configOutdated: res.configOutdated,
         message: ''
       };
     } catch (e) {
       logError(e, 'Android update check failed');
-      this._android.check = { phase: 'error', downloadSize: null, message: e?.message ?? String(e) };
+      this._android.check = { phase: 'error', downloadSize: null, images: false, configOutdated: false, message: e?.message ?? String(e) };
     }
     this._applyState();
-  }
-
-  // While an operation started elsewhere runs, look again every few seconds;
-  // once it ends, read the whole state afresh.
-  _startBusyPoll() {
-    if (this._busyPoll)
-      return;
-    this._busyPoll = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, BUSY_POLL_S, () => {
-      if (busyOperation())
-        return GLib.SOURCE_CONTINUE;
-      this._busyPoll = 0;
-      this._refresh().catch((e) => logError(e, 'Android state refresh failed'));
-      return GLib.SOURCE_REMOVE;
-    });
-  }
-
-  _stopBusyPoll() {
-    if (this._busyPoll) {
-      GLib.source_remove(this._busyPoll);
-      this._busyPoll = 0;
-    }
   }
 
   async _showGsfId() {
@@ -559,10 +564,15 @@ class AndroidPage extends Adw.Bin {
   // borshevik-waydroid refuses to run without root, so it goes under pkexec
   // from the start rather than through the unprivileged-first retry.
   async _run(subcommand, title) {
-    await this._window._runWithProgress(['pkexec', CONTROL, subcommand], title, {
-      withAuthRetry: false
-    });
-    this._android.check = { phase: 'idle', downloadSize: null, message: '' };
+    this._running = true;
+    try {
+      await this._window._runWithProgress(['pkexec', CONTROL, subcommand], title, {
+        withAuthRetry: false
+      });
+    } finally {
+      this._running = false;
+    }
+    this._android.check = { phase: 'idle', downloadSize: null, images: false, configOutdated: false, message: '' };
     await this._refresh();
   }
 

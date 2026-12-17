@@ -31,10 +31,29 @@ function theme() {
   return `${color} ${mode}`;
 }
 
+// Android asleep: Waydroid freezes its container, and `waydroid prop set` would
+// thaw it for an instant, which can make Android's watchdog kill system_server at
+// the real waking (@WaydroidApp#theme-sync#decisions#hand-over-awake). A change
+// then waits for the thaw. The kernel reports a change of `frozen` as a change of
+// the file; the file is missing while Android is not running.
+const EVENTS = Gio.File.new_for_path("/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events");
+let pending = false; // a value changed while Android slept, still to be handed over
+
+function frozen() {
+  try {
+    const [, bytes] = EVENTS.load_contents(null);
+    return /^frozen 1$/m.test(new TextDecoder().decode(bytes));
+  } catch {
+    return false;
+  }
+}
+
 // `waydroid prop set` waits by itself until Android can take the property, so
 // it may run for as long as Android takes to start; a newer value replaces it.
 function push() {
   if (!sessionPresent) return;
+  pending = frozen();
+  if (pending) return;
   handOver?.force_exit();
   const value = theme();
   const proc = Gio.Subprocess.new(["waydroid", "prop", "set", "persist.borshevik.theme", value],
@@ -49,8 +68,13 @@ function push() {
 settings.connect("changed::accent-color", push);
 settings.connect("changed::color-scheme", push);
 
+const freezeMonitor = EVENTS.monitor_file(Gio.FileMonitorFlags.NONE, null);
+freezeMonitor.connect("changed", () => {
+  if (pending && !frozen()) push();
+});
+
 Gio.bus_watch_name(Gio.BusType.SESSION, "id.waydro.Session", Gio.BusNameWatcherFlags.NONE,
   () => { sessionPresent = true; push(); },
-  () => { sessionPresent = false; handOver?.force_exit(); });
+  () => { sessionPresent = false; pending = false; handOver?.force_exit(); });
 
 new GLib.MainLoop(null, false).run();

@@ -2,8 +2,16 @@
 
 set -ouex pipefail
 
-echo "Remove redundant PRMs"
-rpm-ostree override remove firefox firefox-langpacks toolbox gnome-classic-session nvtop
+echo "Remove redundant RPMs"
+# those the base image has: rpm-ostree refuses the whole list over one it does not find,
+# and the base drops one now and then (Firefox, December 2026)
+mapfile -t REDUNDANT < <(rpm -q --qf '%{NAME}\n' firefox firefox-langpacks toolbox gnome-classic-session nvtop 2>/dev/null | grep -v ' ')
+
+if ((${#REDUNDANT[@]})); then
+  rpm-ostree override remove "${REDUNDANT[@]}"
+else
+  echo "None of them installed, skipping."
+fi
 
 echo "Removing GNOME Shell extension RPMs"
 mapfile -t EXT_PKGS < <(rpm -qa --qf '%{NAME}\n' 'gnome-shell-extension-*' | sort -u)

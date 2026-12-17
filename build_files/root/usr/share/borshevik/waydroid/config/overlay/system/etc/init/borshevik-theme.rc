@@ -1,0 +1,11 @@
+service borshevik_theme /system/bin/sh /system/etc/borshevik-theme.sh
+    user root
+    group root
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start borshevik_theme
+
+on property:persist.borshevik.theme=*
+    restart borshevik_theme

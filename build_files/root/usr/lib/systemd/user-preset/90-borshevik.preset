@@ -1,4 +1,5 @@
 enable borshevik-app-manager-first-run.service
 enable borshevik-enable-new-extensions.service
 enable borshevik-kill-gnome-if-hung.timer
-enable borshevik-android-theme.service
+# starts Android's user services in each GNOME session where Android is installed
+enable borshevik-android.path

@@ -1,0 +1,13 @@
+// Lets a user's own desktop apply Android's configuration without a password:
+// starting this one unit, which runs `borshevik-waydroid configure` and nothing
+// else. The apps GNOME launches run in the user's systemd manager, and polkit
+// judges them by the user's graphical session. See
+// @WaydroidApp#components#configure in spec/.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "borshevik-waydroid-configure.service" &&
+        action.lookup("verb") == "start" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

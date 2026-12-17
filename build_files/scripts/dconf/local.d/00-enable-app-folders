@@ -54,5 +54,5 @@ apps=['org.borshevik.ImageManager.desktop', 'org.borshevik.AppManager.desktop']
 [org/gnome/desktop/app-folders/folders/android]
 name='Android'
 translate=false
-apps=['borshevik-android.desktop', 'borshevik-android-apps.desktop']
+apps=['borshevik-android.desktop', 'borshevik-android-apps.desktop', 'borshevik-android-settings.desktop']
 categories=['X-WayDroid-App']

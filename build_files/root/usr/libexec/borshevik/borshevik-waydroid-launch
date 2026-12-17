@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# `waydroid` as found on PATH: /usr/local/bin/waydroid links here. Starts
+# Android out of sight. Asked to open an app, an intent or the full interface
+# while no session of this user runs, Waydroid would start the session itself
+# with background_start false, and its hwcomposer would show the boot full-screen;
+# so the session is started in the background first, and the command handed to
+# Waydroid once Android has booted. The configuration is applied on the way when
+# it is outdated, Android not running yet, and Android given the user's language
+# once booted. Every other command goes to Waydroid unchanged. Nothing is waited
+# for with a time limit: a start that never ends is for the indicator to show.
+# See @WaydroidApp#components#launch in spec/.
+#
+# Exits 5, handing nothing over, when the session it started ended before
+# Android booted.
+REAL=/usr/bin/waydroid
+STAMP=/var/lib/borshevik/waydroid-installed
+CONTROL=/usr/libexec/borshevik/borshevik-waydroid
+CONFIGURE=borshevik-waydroid-configure.service
+
+case "${1:-} ${2:-}" in
+    "app launch" | "app intent" | "show-full-ui "* | "session start") ;;
+    *) exec "$REAL" "$@" ;;
+esac
+[[ -f "$STAMP" && -d "${XDG_RUNTIME_DIR:-}" ]] || exec "$REAL" "$@"
+
+# `(true,)` or `(false,)`: whether this user's session bus has Waydroid's
+# session on it. Fails without a session bus, and then Waydroid has its way.
+session_on_bus() {
+    gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner id.waydro.Session 2>/dev/null
+}
+state="$(session_on_bus)" || exec "$REAL" "$@"
+[[ "$state" == "(false,)" ]] || exec "$REAL" "$@"
+
+# One start at a time: a second launch waits here until the first has handed
+# its command over, and then finds the session running.
+exec 8>"${XDG_RUNTIME_DIR}/borshevik-waydroid-start.lock"
+flock 8
+[[ "$(session_on_bus)" == "(false,)" ]] || exec "$REAL" "$@" 8>&-
+
+if [[ "$("$CONTROL" config-status 2>/dev/null)" == outdated ]]; then
+    # Android starts with the configuration it has; the failed unit says the rest.
+    systemctl start --no-ask-password "$CONFIGURE" \
+        || echo "warning: Android's configuration could not be applied (${CONFIGURE}); starting Android with the one it has" >&2
+fi
+
+# A background start already: handed over as it is, without the lock, which the
+# session would otherwise hold for as long as it runs.
+if [[ "$1" == session ]]; then
+    exec "$REAL" "$@" 8>&-
+fi
+
+# setsid: the session outlives whatever launched this, and gets no SIGHUP, on
+# which Waydroid stops the container.
+# Not a process group leader, so setsid does not fork: $! is the session.
+start_session() {
+    setsid "$REAL" session start >"${XDG_RUNTIME_DIR}/borshevik-waydroid-session.log" 2>&1 </dev/null 8>&- &
+    session=$!
+}
+# Until Android has booted, not only until the session is there: a command handed
+# over before Android's services are up fails ('Failed to access IPlatform
+# service'), where Waydroid's own start waits until Android is unlocked.
+android_prop() { timeout 5 "$REAL" prop get "$1" 2>/dev/null; }
+wait_booted() {
+    until [[ "$(android_prop sys.boot_completed)" == 1 ]]; do
+        # Handing over now would have Waydroid start a session of its own, in sight.
+        if ! kill -0 "$session" 2>/dev/null; then
+            echo "Android's session ended before Android booted; see ${XDG_RUNTIME_DIR}/borshevik-waydroid-session.log" >&2
+            exit 5
+        fi
+        sleep 1
+    done
+}
+start_session
+wait_booted
+
+# The user's language, made Android's: the one glibc picks for messages, as a BCP 47
+# tag (ru_RU.UTF-8 is ru-RU); nothing for C, POSIX or no locale, Android then keeping
+# its own. borshevik-locale.sh inside Android applies it at every boot, before the
+# framework reads it; one handed now is applied by starting the session again, which
+# this script started, before the app opens. Restarted from here rather than from
+# inside Android: Waydroid's reboot transaction, called by a process the restart
+# kills, at times reached Waydroid twice and restarted the container twice.
+user_language() {
+    local locale="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" script=
+    # @latin, as in sr_RS@latin, is the Latin script where Android's default is another
+    [[ "$locale" == *@latin ]] && script=-Latn
+    locale="${locale%%@*}"
+    locale="${locale%%.*}"
+    [[ "$locale" =~ ^([a-z]{2,3})(_([A-Z]{2}))?$ ]] || return 1
+    echo "${BASH_REMATCH[1]}${script}${BASH_REMATCH[3]:+-${BASH_REMATCH[3]}}"
+}
+if want="$(user_language)"; then
+    [[ "$(android_prop persist.borshevik.locale)" == "$want" ]] \
+        || timeout 20 "$REAL" prop set persist.borshevik.locale "$want" >/dev/null 2>&1
+    if [[ "$(android_prop persist.sys.locale)" != "$want" ]]; then
+        "$REAL" session stop >/dev/null 2>&1
+        wait "$session"
+        start_session
+        wait_booted
+        [[ "$(android_prop persist.sys.locale)" == "$want" ]] \
+            || echo "warning: Android did not take on the language ${want}; opening it in the one it has" >&2
+    fi
+fi
+
+exec "$REAL" "$@" 8>&-

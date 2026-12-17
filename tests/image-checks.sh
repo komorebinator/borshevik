@@ -112,15 +112,15 @@ done
 [[ -z "$bad" ]] && ok hiddify-libraries || fail hiddify-libraries "$bad"
 
 # 12. a new account gets Borshevik's wallpaper, not the release's, and Settings lists it: read as
-# an account with no settings of its own sees them, from a home of nobody's, on a private bus
-# with gvfs kept out (it would outlive the bus)
+# an account with no settings of its own sees them, from a home of nobody's, with no session bus
+# at all: dconf reads its databases directly, only writes need dconf-service
 want="'file:///usr/share/backgrounds/borshevik/borshevik-smoke.png'"
 fresh="$(mktemp -d)"
 bad=""
 for key in "org.gnome.desktop.background picture-uri" "org.gnome.desktop.background picture-uri-dark" \
     "org.gnome.desktop.screensaver picture-uri"; do
     # shellcheck disable=SC2086 # schema and key, split on purpose
-    got="$(env -i PATH="$PATH" HOME="$fresh" GIO_USE_VFS=local dbus-run-session -- gsettings get $key 2>/dev/null)"
+    got="$(env -i PATH="$PATH" HOME="$fresh" GIO_USE_VFS=local gsettings get $key 2>/dev/null)"
     [[ "$got" == "$want" ]] || bad+="$key is ${got:-unreadable}; "
 done
 rm -rf "$fresh"
