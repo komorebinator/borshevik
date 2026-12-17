@@ -9,10 +9,11 @@ import GLib from "gi://GLib";
 import GLibUnix from "gi://GLibUnix";
 
 const PRESSURE = "/proc/pressure/memory";
-// Every task not idle stalled on memory for 100 ms of a 2-second window, the level
-// GLib calls critical; any user may arm a window of a multiple of two seconds.
+// Every task not idle stalled on memory for half of a 2-second window: the machine
+// crawling, not a big program starting, and still seconds before the kernel kills.
+// Any user may arm a window of a multiple of two seconds.
 // See @WaydroidApp#memory-guard#decisions#critical-pressure.
-const TRIGGER = "full 100000 2000000";
+const TRIGGER = "full 1000000 2000000";
 const EVENTS = "/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events";
 
 function asleep() {
