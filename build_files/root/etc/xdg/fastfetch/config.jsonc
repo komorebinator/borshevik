@@ -1,0 +1,44 @@
+// Borshevik's fastfetch: a hogweed beside the facts that identify the machine and its build.
+// Fits an 80x24 terminal; a user's own ~/.config/fastfetch/config.jsonc takes precedence.
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "/usr/share/borshevik/fastfetch/logo.txt",
+    "color": { "1": "#8dd3c7", "2": "#bebada", "3": "#e2b8ce", "4": "#80b1d3", "5": "#bc80bd", "6": "#b2b2b2" },
+    "padding": { "top": 0, "left": 1, "right": 2 }
+  },
+  "display": {
+    "separator": "",
+    "disableLinewrap": true,
+    "key": { "width": 13 }
+  },
+  "modules": [
+    { "type": "title", "color": { "user": "#8dd3c7", "at": "#7a7a88", "host": "#bebada" } },
+    { "type": "separator", "string": "─", "outputColor": "#7a7a88" },
+    { "type": "os",      "key": "OS",     "keyColor": "#8dd3c7", "format": "{pretty-name}" },
+    { "type": "command", "key": "Image",  "keyColor": "#8dd3c7",
+      "text": "rpm-ostree status --booted --json | jq -r '.deployments[0][\"container-image-reference\"]' | sed 's|.*/||'" },
+    { "type": "command", "key": "Built",  "keyColor": "#8dd3c7",
+      "text": "date -u -d @$(rpm-ostree status --booted --json | jq '.deployments[0].timestamp') '+%d.%m.%Y %H:%M UTC'" },
+    { "type": "command", "key": "Digest", "keyColor": "#8dd3c7",
+      "text": "rpm-ostree status --booted --json | jq -r '.deployments[0][\"container-image-reference-digest\"]' | cut -c8-39" },
+    { "type": "command", "key": "\u200b", "keyColor": "#8dd3c7",
+      "text": "rpm-ostree status --booted --json | jq -r '.deployments[0][\"container-image-reference-digest\"]' | cut -c40-" },
+    { "type": "kernel",  "key": "Kernel", "keyColor": "#8dd3c7", "format": "{release}" },
+    { "type": "uptime",  "key": "Uptime", "keyColor": "#8dd3c7" },
+    { "type": "command", "key": "Secure Boot", "keyColor": "#8dd3c7", "text": "s=$(mokutil --sb-state 2>/dev/null | sed -n '1s/^SecureBoot //p'); echo ${s:-not supported}" },
+    { "type": "command", "key": "Bash",   "keyColor": "#bebada", "text": "bash --norc -c 'echo ${BASH_VERSION%%(*}'" },
+    { "type": "command", "key": "Zsh",    "keyColor": "#bebada", "text": "zsh -f -c 'echo $ZSH_VERSION'" },
+    { "type": "de",      "key": "GNOME",  "keyColor": "#bebada", "format": "{version}" },
+    { "type": "command", "key": "Android", "keyColor": "#bebada", "text": "cat /var/lib/borshevik/waydroid-installed 2>/dev/null || echo not installed" },
+    { "type": "host",    "key": "Host",   "keyColor": "#e2b8ce" },
+    { "type": "command", "key": "CPU",    "keyColor": "#e2b8ce", "text": "n=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n1 | sed -E 's/\\((R|TM|tm|r)\\)//g; s/^[0-9]+(st|nd|rd|th) Gen //; s/ (w\\/|with) Radeon.*//; s/ CPU @.*//; s/ @ .*//; s/ CPU / /; s/ [0-9]+-Core Processor//; s/ Processor$//; s/  +/ /g; s/^ //; s/ $//'); echo \"$n ($(nproc --all))\"" },
+    { "type": "memory",  "key": "Memory", "keyColor": "#e2b8ce" },
+    { "type": "swap",    "key": "Swap",   "keyColor": "#e2b8ce" },
+    { "type": "gpu",     "key": "GPU",    "keyColor": "#e2b8ce", "format": "{name}" },
+    { "type": "vulkan",  "key": "Vulkan", "keyColor": "#e2b8ce", "format": "{api-version}" },
+    { "type": "display", "key": "Display", "keyColor": "#e2b8ce", "compactType": "original-with-refresh-rate" },
+    { "type": "disk",    "key": "Disk",   "keyColor": "#e2b8ce", "folders": "/var/home", "format": "{size-used} / {size-total} ({size-percentage})" }
+  ]
+}

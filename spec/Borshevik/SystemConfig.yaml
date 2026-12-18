@@ -1,4 +1,4 @@
-description: "Files copied into the image as they are (COPY build_files/root/ /) that belong to no other part: container signature policy, audio, branding, launcher entries and icons. Most of build_files/root/ is described with the part that uses it — the apps, the services, Hiddify, Chrome's policy."
+description: "Files copied into the image as they are (COPY build_files/root/ /) that belong to no other part: container signature policy, audio, branding, fastfetch's configuration and logo, launcher entries and icons. Most of build_files/root/ is described with the part that uses it — the apps, the services, Hiddify, Chrome's policy."
 extends: "@Software"
 platform: Podman / WirePlumber / GNOME
 src: build_files/root/
@@ -75,3 +75,49 @@ components:
     format: PNG
     role: logo
     description: Borshevik artwork saved under the names of Fedora's own logo files, which it overwrites, so what shows Fedora's logo from them shows Borshevik's instead — added, per the commit that introduced them, to replace the logo in GNOME Settings without rebuilding it. The two files are identical.
+  - id: fastfetch
+    type: "@ConfigFile"
+    src:
+      - build_files/root/etc/xdg/fastfetch/config.jsonc
+      - build_files/root/usr/share/borshevik/fastfetch/logo.txt
+    description: |-
+      What `fastfetch` shows on Borshevik: a hogweed drawn in characters, in the colours of the logo, beside the facts that identify the machine and the build it runs. fastfetch itself is layered by @ImageBuild#components#install-rpm-packages; this is its system-wide configuration, in /etc/xdg, which fastfetch reads when the user has none of their own in ~/.config/fastfetch, and the logo it names. It shows only when the user runs it (decisions#on-command).
+
+      The hogweed is one cap of umbellets packed together and filled with B, its rays meeting a straight stem, with two smaller umbels on side branches at different heights (decisions#hogweed-not-gears). Each umbellet takes one of the logo's colours and stems are grey, as in the logo; logo.txt names them by number ($1 to $6) and config.jsonc gives each number its colour, so a colour is changed in the config alone.
+
+      Everything fits the 80×24 window Ptyxis opens by default (decisions#fits-80x24): the logo is 30 columns by 22 rows, the facts beside it are 22 lines with no blank lines between groups, which their keys' colours tell apart instead — the system and the build, the shells and the desktop, the hardware. The block keeps that height on any machine, so it stays level with the logo: a fact that is absent is said rather than left out (Android `not installed`, Secure Boot `disabled` or `not supported`), and every monitor goes on the one Display line. Only a second GPU adds a line. Line wrapping is switched off while fastfetch prints, so a value longer than the window is cut at its edge instead of wrapping into the lines below and breaking the layout.
+
+      The build is identified by what rpm-ostree says about the booted deployment: the image and its tag, when the image was built — its creation time in UTC, since os-release's VERSION (@ImageBuild#components#os-info) holds only the day, and two builds of one day would read the same — and its digest, whole (decisions#full-digest), on two lines of 32 characters without the `sha256:` prefix so that it fits. The second line's key is a zero-width space: fastfetch drops the alignment of a line whose key is only whitespace. Android's line reads @WaydroidApp#components#control#fields#stamp, so asking never wakes Android. The CPU's name is read from /proc/cpuinfo and stripped of what repeats or advertises — trademark signs, a generation prefix, the frequency, the core count and the integrated graphics a name ends with — because the names fastfetch prints run past 80 columns; the GPU shows its name alone for the same reason.
+
+      The lines about the build need jq and mokutil, which come with @UniversalBlueGnome rather than from Borshevik's own package list, and zsh, which is on it. A line whose command finds nothing is left out by fastfetch, so a tool the base image stops shipping takes its lines away silently.
+    decisions:
+      - id: on-command
+        description: fastfetch shows only when the user runs it; nothing starts it with a terminal.
+        rejected:
+          - "At every terminal start: 22 lines in every new window, tab and split, and its commands run each time a terminal opens."
+          - "Once after each image update, in the first terminal opened on a newly booted build: offered, and turned down by the author."
+        by: author
+        date: 2026-12-18
+      - id: fits-80x24
+        description: The output is made to fit Ptyxis's default 80×24 window, the size most terminals open at, rather than the window being made to fit the output. A 40-column logo with the facts beside it took about 130 columns, and in an 80-column window the terminal wrapped every long line into the next and broke the layout.
+        rejected:
+          - "A larger default window for Ptyxis (130×32) set in @ShellCustomizations: the author preferred fitting 80 columns, which also holds in a window the user narrowed, in other terminals and over ssh."
+          - "Picking a layout by the window's width in a wrapper: it works only when fastfetch is run through the wrapper."
+        by: author
+        date: 2026-12-18
+      - id: hogweed-not-gears
+        description: The logo is a hogweed drawn for the terminal, not Borshevik's gear logo converted into characters. At the 40×20 cells a terminal logo has, the seven gears lost their teeth and ran into each other however they were drawn; the rays and stems of an umbel are lines, which `/`, `|` and `\` draw cleanly.
+        rejected:
+          - "The gear logo in block characters (▀▄▌▐): recognisable, but read as pixels rather than as a distro's ASCII logo."
+          - "The gear logo matched glyph by glyph to ASCII, and a simplified version with three gears: the gears blurred into noise."
+          - "One large gear with a B in its hole: read well, but too close to KDE's logo."
+          - "An umbel of separate umbellets on a straight fan of rays, and versions bent or blown to one side: a real hogweed's umbellets form one cap, and its stem is straight."
+          - "Spelling BORSHEVIK in place of the runs of B: more of a meme, and looked worse."
+        by: author
+        date: 2026-12-18
+      - id: full-digest
+        description: The image digest is shown whole, so the exact build a machine runs can be identified from fastfetch's output — in a bug report, or against the registry.
+        rejected:
+          - "The first 12 characters, as podman and docker shorten digests: too short for the author to identify a build by."
+        by: author
+        date: 2026-12-18
