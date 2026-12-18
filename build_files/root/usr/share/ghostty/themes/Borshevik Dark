@@ -1,0 +1,24 @@
+# Borshevik Dark, Borshevik's colour theme for Ghostty: the ANSI palette from ColorBrewer Set3,
+# the family Borshevik's logo colours come from. See @GhosttyApp#theme in spec/.
+background = #15151f
+foreground = #d8d8e4
+cursor-color = #8dd3c7
+cursor-text = #15151f
+selection-background = #3a3a52
+selection-foreground = #f4f4ff
+palette = 0=#262638
+palette = 1=#fb8072
+palette = 2=#b3de69
+palette = 3=#fdb462
+palette = 4=#80b1d3
+palette = 5=#bc80bd
+palette = 6=#8dd3c7
+palette = 7=#c6c8d8
+palette = 8=#5a5a74
+palette = 9=#fc9d92
+palette = 10=#ccebc5
+palette = 11=#ffed6f
+palette = 12=#a6c8e4
+palette = 13=#e2b8ce
+palette = 14=#bebada
+palette = 15=#f4f4ff

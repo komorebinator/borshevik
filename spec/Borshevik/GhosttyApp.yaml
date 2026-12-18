@@ -1,0 +1,106 @@
+description: Ghostty as Borshevik's terminal, in place of Ptyxis (decisions#ghostty-over-ptyxis) — an RPM of Borshevik's own built from Ghostty's release, since neither Fedora nor Flathub carries it (decisions#own-build), installed in the base layer; with Borshevik's colour theme, defaults kept up to date in each user's own config by a login service rather than by a patch (decisions#defaults-block), and made the terminal GNOME, Nautilus and every Terminal=true launcher open.
+src: build_files/scripts/borshevik-packages/ghostty/ghostty.spec
+platform: Linux (Zig, GTK4/libadwaita)
+extends: "@Software"
+goals:
+  - A terminal that draws a full-screen program's redraws whole, so tools that repaint the screen while they stream — coding agents, model CLIs — do not flicker
+  - Borshevik's look from the first window, kept up to date by system updates for every user who has not taken their config over, and never overriding one who has
+components:
+  - id: package
+    type: "@ConfigFile"
+    description: "The spec of the ghostty RPM, an own package of @ImageBuild#components#borshevik-packages-lib#fields#PATCHES_DIR: built by @BorshevikWorkflow#components#build-borshevik-packages, installed in the base layer by @ImageBuild#components#install-borshevik-packages. Its Version: is the Ghostty release it packages. The source is the release tarball from release.files.ghostty.org — not GitHub's archive of the tag, which lacks the preprocessed files the build needs — checked in %prep against its minisign signature and Ghostty's public key. Ghostty builds only with the Zig its build.zig.zon names, major and minor exactly, which Fedora's zig seldom is — Ghostty 1.4.0 needs 0.17, Fedora 45 has 0.16 — so the spec takes that Zig from ziglang.org as a second source, checked against its own minisign signature, and uses it only to build (decisions#zig-tarball). Ghostty's own Zig dependencies are fetched in %prep by Ghostty's fetch script, each pinned by content hash in build.zig.zon, and the build then runs offline from that cache. Zig 0.17 keeps each package it fetched as an archive under the cache's p/, which the offline build (`--system`) does not read — it panicked on them — so %prep unpacks each into the directory named by its hash, dropping the directory Zig dropped when it fetched: the one directory the source archive held, if it held one alone, as Arch's package does with a list of the exceptions written out. The build links the libraries Fedora has — GTK4, libadwaita, gtk4-layer-shell, freetype, harfbuzz, fontconfig, oniguruma — dynamically. ReleaseFast for the baseline x86-64 CPU, as a position-independent executable. It ships the binary, its desktop entry, its D-Bus and systemd activation files, shell integration, completions, man pages, the editor syntax files and Ghostty's Nautilus extension, whose Open in Ghostty item takes the place of the Open in Terminal Nautilus offered through Ptyxis — requiring nautilus-python, which the extension runs in and the base image lacks. Of Ghostty's terminfo it ships xterm-ghostty, the TERM Ghostty sets, which Fedora's ncurses-term does not have — and the file Ghostty finds its resources by, its themes among them, so without it Ghostty would find no theme; not the entry named ghostty, which ncurses-term has and would conflict with. Not the KDE service menu, libghostty-vt and its headers, nor debug info; and none of the colour themes Ghostty bundles (decisions#no-bundled-themes). A new Ghostty release is a change to Version: and, when its build.zig.zon moved on, to the Zig version."
+  - id: theme
+    type: "@ConfigFile"
+    src: build_files/root/usr/share/ghostty/themes/Borshevik Dark
+    description: "Borshevik Dark, the colour theme defaults names. The background is #15151f, the surface colour of borshevik.org; the sixteen ANSI colours come from ColorBrewer Set3, the family the logo's colours are taken from — cyan, blue and magenta are the logo's own gears, red, green and yellow are Set3's, distinct enough that a diff reads; the bright colours are lighter Set3 shades and the logo's lavender and pink; the cursor is the mint of the largest gear (decisions#theme-colours). It lives in Ghostty's themes directory, where Ghostty finds a theme by its name, so a change to this file reaches every config that names it — the user's own included, whether or not defaults-sync still manages it."
+  - id: defaults
+    type: "@ConfigFile"
+    src: build_files/root/usr/share/borshevik/ghostty/defaults.ghostty
+    description: What Borshevik sets in Ghostty for every user — today the theme alone. It is the content of the block defaults-sync keeps in each user's config, and the one place a default is added or changed.
+  - id: defaults-sync
+    type: feature made of the components below
+    description: "Keeps the Borshevik block in each user's Ghostty config as defaults has it (decisions#defaults-block). Ghostty reads no system-wide config, only the user's own — ~/.config/ghostty/config.ghostty, or config, the older name, which Ghostty still reads — so the defaults are written into the user's file itself: a block at its top, between a begin and an end comment line, Ghostty having full-line comments only. Each line the user writes below the block overrides the block's, later lines winning in Ghostty. At every login: with no config, or one holding no setting at all — only comments and blank lines, as the template Ghostty writes when it first starts without one — it writes config.ghostty with the block; with a config whose block is as the service last wrote it, it rewrites the block from defaults when the two differ; with a config that has no block, or whose block the user has changed, it changes nothing — that config is the user's. The begin line carries the checksum of what the service wrote, which is how a changed block is told from its own. The block says so in its first comment lines: this part is updated automatically by the service borshevik-ghostty-defaults, and changing it or disabling the service stops the config following system updates; settings of the user's own go below it."
+    components:
+      - id: script
+        type: "@Script"
+        src: build_files/root/usr/libexec/borshevik/borshevik-ghostty-defaults
+        description: Creates or updates the block as defaults-sync describes, in the user's config file, writing through a temporary file in the same directory renamed over the config, so a config is never left half-written.
+        fields:
+          - id: DEFAULTS
+            type: path
+            default: /usr/share/borshevik/ghostty/defaults.ghostty, or what BORSHEVIK_GHOSTTY_DEFAULTS names
+            description: The defaults the block is written from — defaults, in the image. The variable is there for @GhosttyApp#tests#defaults-sync, which writes blocks from older defaults of its own.
+          - id: DIR
+            type: path
+            default: $XDG_CONFIG_HOME/ghostty, ~/.config/ghostty when it is unset
+            description: Where Ghostty reads the user's config from, and so where the script looks for config.ghostty and config and writes config.ghostty.
+      - id: service
+        type: "@SystemdUnit"
+        src: build_files/root/usr/lib/systemd/user/borshevik-ghostty-defaults.service
+        description: Oneshot user unit running script at every login, under @Services#guidelines, switched on for every account by @Services#components#user-preset.
+      - id: vm-scenario
+        type: "@Script"
+        src:
+          - tests/scenarios/ghostty-defaults/prepare.sh
+          - tests/scenarios/ghostty-defaults/guest.sh
+          - tests/scenarios/ghostty-defaults/paths
+        description: "The ghostty-defaults scenario of @BorshevikWorkflow#components#scenarios: that the service does at a login what @GhosttyApp#tests#defaults-sync checks the script does to a file, that Ghostty then shows Borshevik's theme, and that Ghostty is the terminal xdg-terminal-exec opens. Run whenever a change touches the service, its unit or preset, the script, defaults, the theme, Ghostty's package or default-terminal."
+        functions:
+          - id: prepare
+            description: "Before tester's login: makes sure tester has no Ghostty config, under either name."
+          - id: run
+            description: "After the login: the service's unit succeeded, having run once gnome-session@gnome.target was up; tester's ~/.config/ghostty/config.ghostty exists, belongs to tester and is the block alone, holding defaults; Ghostty, asked for its configuration as tester (`ghostty +show-config`), reports theme Borshevik Dark and the theme's background, so the name in defaults and the file in the themes directory agree; xdg-terminal-exec, as tester in GNOME, picks Ghostty's desktop entry; and ptyxis is not installed."
+  - id: default-terminal
+    type: "@ConfigFile"
+    src: build_files/root/etc/xdg/xdg-terminals.list
+    description: Names Ghostty's desktop entry for xdg-terminal-exec, which @ImageBuild#components#install-rpm-packages layers for it, and which GLib tries first when it starts an app whose launcher says Terminal=true — htop's or mc's — as GNOME's terminal setting also names it. GLib's own fallback list knows Ptyxis and gnome-terminal but not Ghostty, so without it such launchers would open nothing once Ptyxis is gone.
+decisions:
+  - id: ghostty-over-ptyxis
+    description: "Ghostty replaces Ptyxis, for synchronized output (DEC mode 2026): with it a terminal shows a program's redraw only once it is whole, and without it a program that repaints the screen while it streams — the TUIs of coding agents and model CLIs — is seen half-repainted, which is the flicker they show. Asked with DECRQM on the author's machine, Ptyxis 50.1 (VTE 0.84) reports the mode permanently reset, Ghostty 1.4.0 supports it. Throughput is not the reason: 300 000 lines took 0.72 s in Ptyxis and 0.49 s in Ghostty, both far beyond what such programs print. Ptyxis's container-aware tabs are given up; the author does not use them."
+    rejected:
+      - "Keeping Ptyxis beside Ghostty as a fallback: the author chose to remove it."
+      - "kitty, which Fedora packages and which supports synchronized output: offered; the author went for Ghostty, which looks like a GNOME app."
+      - "Black Box: GTK4 like Ghostty, but built on VTE, so it does not solve the flicker."
+    by: author
+    date: 2026-12-18
+  - id: own-build
+    description: Ghostty is built by Borshevik. The Ghostty project publishes prebuilt binaries for macOS only and leaves Linux to distributions; Fedora 45 does not package it, nor does Flathub.
+    rejected:
+      - "The COPR scottames/ghostty or the Terra repository in the base layer: a third-party repository the base build would depend on, one person's in the COPR's case, and a repository that lags a Fedora release breaks the base build at the upgrade."
+      - "The community AppImage: not an RPM, and updated apart from the image."
+    by: author
+    date: 2026-12-18
+  - id: zig-tarball
+    description: The Zig that builds Ghostty is the official tarball from ziglang.org, verified and used for the build only, because Ghostty pins Zig's major and minor version and Fedora's zig moves on its own schedule.
+    rejected:
+      - "Fedora's zig: 0.16 in Fedora 45, while Ghostty 1.4.0 needs 0.17."
+      - "A versioned zig package of Borshevik's own, as Terra keeps zig0.15: a second package to maintain for a build tool."
+    date: 2026-12-18
+  - id: defaults-block
+    description: "Borshevik's defaults reach users as a managed block in their own config, created where there is no config and kept up to date while the user leaves it as it was written. Ghostty reads no system-wide config: a file in $XDG_CONFIG_DIRS, under either name, was not read by Ghostty 1.4.0, and its documentation names the user's XDG config path as the only default."
+    rejected:
+      - "A patch making Ghostty read a system config before the user's: the author did not want to carry a patch of Ghostty."
+      - "A line in the user's config including Borshevik's file through config-file: Ghostty loads an included file after the whole config that includes it, so Borshevik's settings would override the user's own lines below the include."
+      - "A config in /etc/skel: copied only into accounts created after it, and only once, so no existing user would get it and no later default would reach anyone."
+      - "A wrapper starting Ghostty with --config-default-files=false and Borshevik's file before the user's: every way Ghostty starts — its command, desktop entry, D-Bus activation and systemd unit — would have to carry it, and one that did not would lose the defaults silently."
+    by: author
+    date: 2026-12-18
+  - id: theme-colours
+    description: "Borshevik Dark is the first version tried, and the shell prompt keeps Fedora's green: the author compared it in Ghostty with the alternatives below and kept it."
+    rejected:
+      - "Seven other backgrounds side by side — the site's #050513, the logo's #222222, GNOME's #1d1d20, a deep indigo #1b1a26, a plum, a teal black and a soft slate — and the indigo applied to the whole theme."
+      - "Recolouring the bash prompt through bash-color-prompt's PROMPT_* variables: twelve combinations of the logo's colours were tried."
+      - Dracula.
+    by: author
+    date: 2026-12-18
+  - id: no-bundled-themes
+    description: Ghostty is built without the hundreds of colour themes it can bundle; Borshevik Dark is the one Borshevik ships, and a user who wants another adds it to ~/.config/ghostty/themes.
+    rejected:
+      - "Shipping the bundled themes: Borshevik's own theme makes them unneeded, and Terra leaves them out of its build too, for their licences."
+    by: author
+    date: 2026-12-18
+tests:
+  - id: defaults-sync
+    description: "defaults-sync#script against throwaway config directories, in seconds, with no image and no login, run like the other tests under tests/ whenever the script or defaults change. Each case starts from a directory of its own and checks the file after the run: with no config, config.ghostty is created holding the block with defaults; with a config that holds only comments and blank lines, as Ghostty's template, the block is added at its top; with a block the script wrote from older defaults, the block is rewritten from defaults and the user's lines below it are kept as they were; with a config that has no block, the file is left byte for byte as it was; with a block the user edited, the file is left byte for byte as it was; and run a second time on any of these, the script changes nothing. That the service does the same at a login is defaults-sync#vm-scenario's."
+    command: bash tests/ghostty-defaults.sh
+    expect: exits 0 and prints 'all checks pass'

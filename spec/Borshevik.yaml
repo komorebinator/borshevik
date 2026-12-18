@@ -27,6 +27,7 @@ software:
   - "@Services"
   - "@GoogleChromeApp"
   - "@HiddifyApp"
+  - "@GhosttyApp"
   - "@SteamApp"
   - "@WaydroidApp"
   - "@IsoInstaller"

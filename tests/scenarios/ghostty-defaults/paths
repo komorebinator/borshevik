@@ -1,0 +1,13 @@
+# Files whose change means the ghostty-defaults scenario must run: the service that keeps
+# Borshevik's defaults in each user's Ghostty config (@GhosttyApp#defaults-sync), how it is
+# switched on, the defaults and the theme they name, Ghostty's package, and which terminal
+# xdg-terminal-exec opens (@GhosttyApp#default-terminal).
+build_files/root/usr/libexec/borshevik/borshevik-ghostty-defaults
+build_files/root/usr/lib/systemd/user/borshevik-ghostty-defaults.service
+build_files/root/usr/lib/systemd/user-preset/90-borshevik.preset
+build_files/scripts/enable-services.sh
+build_files/root/usr/share/borshevik/ghostty/**
+build_files/root/usr/share/ghostty/**
+build_files/root/etc/xdg/xdg-terminals.list
+build_files/scripts/borshevik-packages/ghostty/**
+tests/scenarios/ghostty-defaults/**

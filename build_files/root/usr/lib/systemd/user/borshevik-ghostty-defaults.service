@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep Borshevik's defaults in the user's Ghostty config up to date
+# Only in a regular GNOME session, once it is up. Never on graphical-session.target:
+# holding it before gnome-session starts makes gnome-session-init-worker abort the
+# login ("A graphical session is already running").
+After=gnome-session@gnome.target
+PartOf=gnome-session@gnome.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/borshevik/borshevik-ghostty-defaults
+
+[Install]
+WantedBy=gnome-session@gnome.target

@@ -5,7 +5,7 @@ set -ouex pipefail
 echo "Remove redundant RPMs"
 # those the base image has: rpm-ostree refuses the whole list over one it does not find,
 # and the base drops one now and then (Firefox, December 2026)
-mapfile -t REDUNDANT < <(rpm -q --qf '%{NAME}\n' firefox firefox-langpacks toolbox gnome-classic-session nvtop 2>/dev/null | grep -v ' ')
+mapfile -t REDUNDANT < <(rpm -q --qf '%{NAME}\n' firefox firefox-langpacks toolbox gnome-classic-session nvtop ptyxis 2>/dev/null | grep -v ' ')
 
 if ((${#REDUNDANT[@]})); then
   rpm-ostree override remove "${REDUNDANT[@]}"

@@ -5,6 +5,7 @@ systemctl enable setup-kargs.service
 systemctl --global preset borshevik-app-manager-first-run.service
 systemctl --global preset borshevik-enable-new-extensions.service
 systemctl --global preset borshevik-kill-gnome-if-hung.timer
+systemctl --global preset borshevik-ghostty-defaults.service
 systemctl --global preset borshevik-android.path
 
 # Fedora's presets enable it with the waydroid package; Android is installed only

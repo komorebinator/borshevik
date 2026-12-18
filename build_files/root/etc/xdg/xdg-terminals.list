@@ -1,0 +1,3 @@
+# The terminal xdg-terminal-exec opens, for GNOME and for every Terminal=true launcher.
+# See @GhosttyApp#default-terminal in spec/.
+com.mitchellh.ghostty.desktop

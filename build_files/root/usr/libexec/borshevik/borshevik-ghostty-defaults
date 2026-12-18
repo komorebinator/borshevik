@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Keeps Borshevik's defaults for Ghostty in the user's own Ghostty config, as a block at its top
+# between a begin and an end comment line. See @GhosttyApp#defaults-sync in spec/.
+#
+# Ghostty reads no system-wide config, only the user's, so the defaults are written into it:
+#   no config, or one holding only comments   -> config.ghostty with the block at its top
+#   a block as this script last wrote it      -> the block rewritten from the defaults
+#   a config with no block, or a changed one  -> nothing: the config is the user's
+# The begin line carries the checksum of what was written, which is how a block the user
+# changed is told from one this script wrote. Run at every login by
+# borshevik-ghostty-defaults.service.
+#
+# BORSHEVIK_GHOSTTY_DEFAULTS names another defaults file and XDG_CONFIG_HOME another config
+# directory; tests/ghostty-defaults.sh runs it so.
+set -euo pipefail
+
+DEFAULTS="${BORSHEVIK_GHOSTTY_DEFAULTS:-/usr/share/borshevik/ghostty/defaults.ghostty}"
+DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ghostty"
+BEGIN_RE='^# >>> Borshevik defaults ([0-9a-f]{16}) >>>$'
+END='# <<< Borshevik defaults <<<'
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# The block as it is to be: what it says of itself, then the defaults
+{
+    cat <<'EOF'
+# This block is updated automatically by the borshevik-ghostty-defaults service, at login,
+# whenever a system update changes Borshevik's defaults for Ghostty.
+# Changing anything in it, or disabling the service, stops that: this config will then no
+# longer change together with system updates.
+# Put your own settings below the block; a setting there overrides the same one here.
+EOF
+    sed -e '$a\' "$DEFAULTS"
+} >"$work/body"
+checksum() { sha256sum | cut -c1-16; }
+sum="$(checksum <"$work/body")"
+{
+    echo "# >>> Borshevik defaults $sum >>>"
+    cat "$work/body"
+    echo "$END"
+} >"$work/block"
+
+has_settings() { grep -qvE '^[[:space:]]*(#|$)' "$1"; }
+
+# Puts <content> in place of <file>, through a file beside it renamed over it, so the config is
+# never seen half-written; a symlinked config is written where the link points.
+write_over() { # file content
+    local target tmp
+    target="$(readlink -f "$1")"
+    tmp="$(mktemp "$(dirname "$target")/.$(basename "$target").XXXXXX")"
+    cat "$2" >"$tmp"
+    if [[ -e "$target" ]]; then
+        chmod --reference="$target" "$tmp"
+    else
+        chmod "$(printf '%o' $((0666 & ~0$(umask))))" "$tmp"
+    fi
+    mv -f "$tmp" "$target"
+}
+
+update() { # file holding a begin line
+    local f="$1" real b e written
+    real="$(readlink -f "$f")"
+    b="$(grep -m1 -nE "$BEGIN_RE" "$real" | cut -d: -f1)"
+    e="$(awk -v b="$b" -v end="$END" 'NR > b && $0 == end { print NR; exit }' "$real")"
+    if [[ -z "$e" ]]; then
+        echo "$f: the Borshevik block has no end line, so it was changed: left as it is"
+        return
+    fi
+    written="$(sed -n "${b}p" "$real" | sed -E "s/$BEGIN_RE/\\1/")"
+    if ((e > b + 1)); then sed -n "$((b + 1)),$((e - 1))p" "$real" >"$work/inner"; else : >"$work/inner"; fi
+    if [[ "$(checksum <"$work/inner")" != "$written" ]]; then
+        echo "$f: the Borshevik block was changed by its user: left as it is"
+        return
+    fi
+    if cmp -s "$work/inner" "$work/body"; then
+        echo "$f: the Borshevik block is up to date"
+        return
+    fi
+    {
+        head -n "$((b - 1))" "$real"
+        cat "$work/block"
+        tail -n "+$((e + 1))" "$real"
+    } >"$work/new"
+    write_over "$f" "$work/new"
+    echo "$f: the Borshevik block updated"
+}
+
+# A config holding the block: it is kept up to date, if it is still as it was written
+for name in config.ghostty config; do
+    if [[ -f "$DIR/$name" ]] && grep -qE "$BEGIN_RE" "$DIR/$name"; then
+        update "$DIR/$name"
+        exit 0
+    fi
+done
+
+# A config with settings and no block is the user's own
+for name in config.ghostty config; do
+    if [[ -f "$DIR/$name" ]] && has_settings "$DIR/$name"; then
+        echo "$DIR/$name has settings of its user's and no Borshevik block: left as it is"
+        exit 0
+    fi
+done
+
+# No config, or only comments, as the template Ghostty writes: the block at the top of
+# config.ghostty, whatever it held below it
+f="$DIR/config.ghostty"
+mkdir -p "$DIR"
+cp "$work/block" "$work/new"
+if [[ -s "$f" ]]; then
+    echo >>"$work/new"
+    cat "$f" >>"$work/new"
+    write_over "$f" "$work/new"
+    echo "$f: the Borshevik block added at its top"
+else
+    write_over "$f" "$work/new"
+    echo "$f: written with the Borshevik block"
+fi
